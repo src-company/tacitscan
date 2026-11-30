@@ -1,0 +1,7 @@
+# The backend and its deploy config belong to the operator: a change here needs their review.
+# The frontend and docs are the maintainer's.
+/indexer/ @z0r0z
+/runtime/ @z0r0z
+/scripts/ @z0r0z
+/render.yaml @z0r0z
+/.github/ @z0r0z
