@@ -1,0 +1,240 @@
+---
+// Ethereum address page. Reached by /address/0x… through a rewrite in ../[addr].astro.
+import Layout from "../../../layouts/Layout.astro";
+import EthLabel from "../../../components/EthLabel.astro";
+import { getAddress, isAddress, formatUnits } from "viem";
+import { labelAddress, iconSrc, FAMILY_LABEL, etherscanAddress, ZOMBI, ZORGZ } from "../../../lib/contracts";
+import { ethSnapshot, indexedEvents, prettyAmount } from "../../../lib/eth";
+import { shortHex } from "../../../lib/format";
+
+const raw = Astro.params.addr ?? "";
+if (!isAddress(raw, { strict: false })) {
+  return new Response("Not a valid Ethereum address.", { status: 400 });
+}
+// An all-lowercase or all-uppercase address has no checksum to check; a mixed-case one must match.
+const mixed = raw.slice(2) !== raw.slice(2).toLowerCase() && raw.slice(2) !== raw.slice(2).toUpperCase();
+if (mixed && !isAddress(raw, { strict: true })) {
+  return new Response("This address has a bad checksum (mixed upper and lower case that does not match). Check it was copied correctly.", { status: 400 });
+}
+const addr = getAddress(raw);
+const entry = labelAddress(addr);
+
+const [snap, involved, emitted] = await Promise.all([
+  ethSnapshot(addr),
+  indexedEvents(addr, false),
+  entry ? indexedEvents(addr, true) : Promise.resolve(null),
+]);
+
+const decimalsOf = new Map<string, number>();
+for (const t of snap?.tokens ?? []) if (t.decimals !== null) decimalsOf.set(t.token.address.toLowerCase(), t.decimals);
+
+const held = (snap?.tokens ?? []).filter((t) => t.raw > 0n);
+const kindLabel = entry ? ({ contract: "Contract", token: "Token contract", nft: "NFT contract", wallet: "Account" } as const)[entry.kind] : null;
+const title = `${entry ? entry.name : `Ethereum address ${shortHex(addr, 8, 6)}`} · tacitscan`;
+const description = entry
+  ? `${entry.name}, a Tacit ${kindLabel?.toLowerCase()} on Ethereum. ${entry.role}`
+  : `Public Tacit assets held by Ethereum address ${addr}: TAC, tacBTC, tacUSD, wTAC, TACD, TACE and Zombi NFTs.`;
+
+// Show amounts in a recognisable way: value-like fields of an event are scaled when we know the token's decimals.
+function detailText(e: (typeof involved.data)[number]): { k: string; v: string; addr?: string }[] {
+  const out: { k: string; v: string; addr?: string }[] = [];
+  const dec = decimalsOf.get(e.contract.toLowerCase());
+  for (const [k, v] of Object.entries(e.decoded)) {
+    if (typeof v === "string" && /^0x[0-9a-fA-F]{40}$/.test(v)) out.push({ k, v, addr: v });
+    else if (typeof v === "string" && /^[0-9]+$/.test(v)) {
+      const scaled = dec !== undefined && ["value", "amount"].includes(k) ? prettyAmount(formatUnits(BigInt(v), dec)) : v;
+      out.push({ k, v: scaled.length > 24 ? scaled.slice(0, 22) + "…" : scaled });
+    } else if (typeof v === "string") out.push({ k, v: shortHex(v, 10, 6) });
+    else if (typeof v === "number" || typeof v === "boolean") out.push({ k, v: String(v) });
+  }
+  return out.slice(0, 5);
+}
+const eventTables = [
+  { id: "involved", heading: "Tacit activity for this address", note: "Events in the indexed Tacit contracts that name this address (token transfers, wTAC wraps, airdrop claims, escrow, relayed transfers). Private pool actions carry no wallet address and never appear here.", res: involved },
+  ...(emitted ? [{ id: "emitted", heading: "Recent events from this contract", note: "The newest indexed events this contract emitted.", res: emitted }] : []),
+];
+---
+
+<Layout title={title} description={description}>
+  <header class="eth-head">
+    {entry && iconSrc(entry) ? <img src={iconSrc(entry)!} alt={`${entry.name} logo`} width="44" height="44" class="eth-head-icon" /> : null}
+    <div>
+      <h1 style="margin:0">{entry ? entry.name : "Ethereum address"}</h1>
+      <div class="mono eth-addr">{addr}</div>
+    </div>
+  </header>
+
+  {entry && (
+    <section class="card card-pad eth-role">
+      <div class="eth-role-tags">
+        <span class="pill">{kindLabel}</span>
+        <span class="pill">{FAMILY_LABEL[entry.family]}</span>
+        {entry.origin === "integration" && <span class="pill">not a Tacit contract</span>}
+      </div>
+      <p class="eth-role-text">{entry.role}</p>
+      <p class="muted" style="margin:0;font-size:12px">
+        Listed in the <a href="/contracts">Tacit contract registry</a> ·
+        <a href={entry.etherscan} rel="noopener noreferrer"> view on Etherscan</a>
+      </p>
+    </section>
+  )}
+  {!entry && (
+    <p class="muted" style="margin:6px 0 0;font-size:13px">
+      Not a Tacit contract. <a href={etherscanAddress(addr)} rel="noopener noreferrer">View on Etherscan</a>.
+      {snap?.isContract && " This address is a contract."}
+    </p>
+  )}
+
+  {!snap && <p role="status" class="eth-warn">Live balances are unavailable right now because the Ethereum node did not answer. Reload in a moment. Indexed activity below may still be shown.</p>}
+
+  {snap && (
+    <>
+      <h2>Public balances</h2>
+      <div class="card" style="padding:0">
+        <table class="list eth-bal">
+          <thead><tr><th>Asset</th><th class="num">Balance</th><th>Contract</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><span class="eth-asset"><span class="eth-eth" aria-hidden="true">Ξ</span><strong>ETH</strong></span></td>
+              <td class="num mono">{snap.ethText}</td>
+              <td class="muted">native</td>
+            </tr>
+            {snap.tokens.map((t) => (
+              <tr class:list={{ zero: t.raw === 0n }}>
+                <td>
+                  <a class="eth-asset" href={`/address/${t.token.address}`}>
+                    {iconSrc(t.token) && <img src={iconSrc(t.token)!} alt={`${t.token.symbol} logo`} width="24" height="24" />}
+                    <strong>{t.token.symbol}</strong>
+                  </a>
+                </td>
+                <td class="num mono">{t.text ?? "unavailable"}</td>
+                <td class="mono"><a href={`/address/${t.token.address}`}>{shortHex(t.token.address, 8, 6)}</a></td>
+              </tr>
+            ))}
+            <tr class:list={{ zero: snap.zombiCount === 0 }}>
+              <td><a class="eth-asset" href={`/address/${ZOMBI.address}`}><img src="/brand/mark.svg" alt="Project Zombi" width="24" height="24" /><strong>Zombi / Zorgified</strong></a></td>
+              <td class="num mono">{snap.zombiCount}</td>
+              <td class="mono"><a href={`/address/${ZOMBI.address}`}>{shortHex(ZOMBI.address, 8, 6)}</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted eth-foot">
+        As of Ethereum block {snap.block}, read live. {held.length === 0 && snap.zombiCount === 0 ? "This address holds none of the Tacit tokens in public." : ""}
+        tETH is not a separate ERC-20: it is the pool's ETH note, so it never shows as a public balance.
+      </p>
+
+      {snap.zombiCount > 0 && (
+        <>
+          <h2>Zombi and Zorgified NFTs</h2>
+          {snap.zombis.length > 0 && (
+            <ul class="eth-nfts">
+              {snap.zombis.map((z) => (
+                <li class="card">
+                  <a href={`https://etherscan.io/nft/${ZOMBI.address}/${z.id}`} rel="noopener noreferrer">
+                    <strong>{z.hybrid ? `Zorgified #${z.zorgId}` : `Zombi #${z.id}`}</strong>
+                  </a>
+                  <span class="muted">
+                    {z.hybrid
+                      ? `token ${z.id}${z.sacrificed ? `, fused from Zombi #${z.sacrificed}` : ""}`
+                      : `token ${z.id}`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {(snap.zombiTruncated || snap.zombiError) && (
+            <p class="muted eth-foot">
+              {snap.zombiError
+                ? `This address holds ${snap.zombiCount} (the count is exact), but the token list could not be read just now.`
+                : `Showing ${snap.zombis.length} of ${snap.zombiCount}.`}
+            </p>
+          )}
+          <p class="muted eth-foot">
+            Zombi collection <a href={`/address/${ZOMBI.address}`}>{shortHex(ZOMBI.address, 8, 6)}</a> ·
+            hybrids fuse a Zombi with a zOrg from <a href={`/address/${ZORGZ.address}`}>zOrgz</a> ·
+            <a href="https://tacit.finance/zombi/" rel="noopener noreferrer">tacit.finance/zombi</a>
+          </p>
+        </>
+      )}
+    </>
+  )}
+
+  {eventTables.map((t) => (
+    <>
+      <h2>{t.heading}</h2>
+      <p class="muted eth-foot" style="margin-top:0">{t.note}</p>
+      {t.res.error && <p role="status" class="muted">{t.res.error}</p>}
+      {!t.res.error && t.res.data.length === 0 && <p class="muted">No indexed events for this address.</p>}
+      {t.res.data.length > 0 && (
+        <div class="card" style="padding:0;overflow-x:auto">
+          <table class="list">
+            <thead><tr><th>Event</th><th>Contract</th><th>Details</th><th>Block</th><th>Tx</th></tr></thead>
+            <tbody>
+              {t.res.data.map((e) => (
+                <tr>
+                  <td><span class="pill">{e.eventName}</span></td>
+                  <td><EthLabel addr={e.contract} /></td>
+                  <td class="eth-details">
+                    {detailText(e).map((d) => (
+                      <span class="eth-kv"><span class="muted">{d.k}</span> {d.addr ? <EthLabel addr={d.addr} /> : <span class="mono">{d.v}</span>}</span>
+                    ))}
+                  </td>
+                  <td class="muted mono">{e.blockHeight.toLocaleString()}</td>
+                  <td class="mono"><a href={`/protocol/tx/1/${e.txid}`}>{shortHex(e.txid, 8, 6)}</a></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  ))}
+
+  <h2>Private balances</h2>
+  <section class="card card-pad eth-private">
+    <p style="margin:0 0 8px">
+      Tacit's private (shielded) balances are not tied to an Ethereum address, so they cannot be looked up here, by anyone.
+      A shielded note is a commitment in the pool; only the holder's keys can tell which notes are theirs.
+      What this page shows is the public side: tokens and NFTs the address holds openly, and the public events it took part in.
+    </p>
+    <p style="margin:0" class="muted">
+      <a href="https://tacit.finance/docs/chain/#public" rel="noopener noreferrer">What is public and what is hidden</a> ·
+      the same person's Bitcoin side lives under a Bitcoin address:
+    </p>
+    <form class="eth-btc" onsubmit="var v=this.elements.a.value.trim();if(v){location.href='/address/'+encodeURIComponent(v)}return false;">
+      <label class="muted" for="btc-lookup" style="font-size:12px">Look up a Bitcoin address</label>
+      <div class="eth-btc-row">
+        <input id="btc-lookup" name="a" class="mono" type="text" placeholder="bc1p… or bc1q…" autocomplete="off" spellcheck="false" />
+        <button type="submit">View</button>
+      </div>
+    </form>
+  </section>
+</Layout>
+
+<style>
+  .eth-head { display: flex; align-items: center; gap: 14px; margin-bottom: 4px; }
+  .eth-head-icon { border-radius: 50%; flex: none; }
+  .eth-addr { word-break: break-all; font-size: 13px; margin-top: 4px; }
+  .eth-role { margin-top: 14px; }
+  .eth-role-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .eth-role-text { margin: 0 0 8px; font-size: 15px; max-width: 760px; }
+  .eth-warn { color: var(--red); font-size: 13px; }
+  .eth-foot { font-size: 12px; max-width: 760px; margin: 8px 0 0; }
+  .eth-bal .num { text-align: right; }
+  .eth-bal th.num { text-align: right; }
+  .eth-bal tr.zero td { color: var(--text-muted); }
+  .eth-bal tr.zero .eth-asset img { opacity: 0.55; }
+  .eth-asset { display: inline-flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; }
+  .eth-asset img, .eth-eth { width: 24px; height: 24px; border-radius: 50%; flex: none; }
+  .eth-eth { display: inline-flex; align-items: center; justify-content: center; background: #627eea; color: #fff; font-size: 14px; font-weight: 700; }
+  .eth-nfts { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+  .eth-nfts li { padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+  .eth-details { font-size: 12px; }
+  .eth-kv { display: inline-flex; gap: 4px; margin-right: 12px; align-items: center; white-space: nowrap; }
+  .eth-private { max-width: 820px; font-size: 13px; }
+  .eth-btc { margin-top: 10px; }
+  .eth-btc-row { display: flex; gap: 8px; margin-top: 4px; max-width: 520px; }
+  .eth-btc-row input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: 6px; font-size: 13px; }
+  .eth-btc-row button { padding: 7px 14px; border: 1px solid var(--border-strong); background: var(--bg-muted); border-radius: 6px; cursor: pointer; font-size: 13px; }
+</style>

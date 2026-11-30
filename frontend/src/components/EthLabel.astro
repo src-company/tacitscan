@@ -1,0 +1,17 @@
+---
+// An Ethereum address as a link: the registry name and logo for Tacit contracts, short hex otherwise.
+import { labelAddress, iconSrc, addressText } from "../lib/contracts";
+interface Props { addr: string; link?: boolean; size?: number }
+const { addr, link = true, size = 16 } = Astro.props;
+const c = labelAddress(addr);
+const icon = c ? iconSrc(c) : null;
+const Tag = link ? "a" : "span";
+---
+<Tag class:list={["eth-label", { mono: !c }]} href={link ? `/address/${addr}` : undefined} title={c ? `${c.name}: ${addr}` : addr}>
+  {icon && <img src={icon} alt="" width={size} height={size} class="eth-label-icon" />}
+  <span>{addressText(addr)}</span>
+</Tag>
+<style>
+  .eth-label { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
+  .eth-label-icon { flex: none; border-radius: 50%; display: block; }
+</style>
