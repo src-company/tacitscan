@@ -1,0 +1,76 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import ProtocolNav from '../../components/ProtocolNav.astro';
+import OpIcon from '../../components/OpIcon.astro';
+import { opsByFamily, OP_CATALOG } from '../../lib/ops';
+const groups = opsByFamily();
+const statusLabel = { current: 'Current', legacy: 'Legacy', reserved: 'Reserved' } as const;
+---
+<Layout title="All supported operations · tacitscan" description="Every Tacit operation this explorer recognizes, in plain English: what it does and what is public or private.">
+  <h1>All supported operations</h1>
+  <p>Every kind of Tacit transaction this explorer can recognize, with what it does and what an onlooker can see. {OP_CATALOG.length} operations in {groups.length} groups.</p>
+  <ProtocolNav />
+  <div class="ops-filter">
+    <input id="ops-q" type="search" placeholder="Filter by name or description" aria-label="Filter operations" autocomplete="off" />
+    <label><input type="checkbox" id="ops-hide-old" /> Hide legacy and reserved</label>
+  </div>
+  {groups.map(({ family, ops }) => (
+    <section class="ops-group" data-group>
+      <h2>{family.label}</h2>
+      <p class="muted">{family.blurb}</p>
+      <ul class="ops-list">
+        {ops.map((o) => (
+          <li class="ops-item" id={o.name} data-op data-status={o.status} data-text={`${o.name} ${o.title} ${o.summary} ${(o.aliases ?? []).join(' ')}`.toLowerCase()}>
+            <span class="ops-ico"><OpIcon op={o.name} size={22} /></span>
+            <div>
+              <div class="ops-head"><strong>{o.title}</strong>
+                <span class={`pill ${o.name.toLowerCase()}`}>{o.name}</span>
+                {o.code !== undefined && <span class="muted mono">0x{o.code.toString(16).padStart(2, '0')}</span>}
+                {o.status !== 'current' && <span class={`ops-status ops-${o.status}`}>{statusLabel[o.status]}</span>}
+              </div>
+              <p>{o.summary}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  ))}
+  <p id="ops-empty" class="muted" hidden>No operations match.</p>
+</Layout>
+<style>
+  .ops-filter { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin: 4px 0 20px; }
+  .ops-filter input[type="search"] { flex: 1 1 260px; max-width: 420px; padding: 8px 12px; border: 1px solid var(--border-strong); border-radius: 6px; font: inherit; background: var(--bg); }
+  .ops-filter label { font-size: 13px; color: var(--text-secondary); }
+  .ops-group { margin: 0 0 28px; }
+  .ops-group h2 { margin: 0 0 4px; }
+  .ops-list { list-style: none; margin: 12px 0 0; padding: 0; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-sm); }
+  .ops-item { display: flex; gap: 14px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+  .ops-item:last-child { border-bottom: 0; }
+  .ops-item[hidden], .ops-group[hidden] { display: none; }
+  .ops-ico { color: var(--accent-strong); padding-top: 2px; }
+  .ops-item p { margin: 4px 0 0; max-width: 720px; }
+  .ops-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .ops-status { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .3px; padding: 1px 7px; border-radius: 4px; background: var(--bg-hover); color: var(--text-muted); }
+</style>
+<script>
+  const q = document.getElementById('ops-q') as HTMLInputElement | null;
+  const hide = document.getElementById('ops-hide-old') as HTMLInputElement | null;
+  function apply() {
+    const term = (q?.value ?? '').trim().toLowerCase();
+    const skipOld = !!hide?.checked;
+    let shown = 0;
+    document.querySelectorAll<HTMLElement>('[data-group]').forEach((g) => {
+      let any = false;
+      g.querySelectorAll<HTMLElement>('[data-op]').forEach((li) => {
+        const ok = (!term || (li.dataset.text ?? '').includes(term)) && !(skipOld && li.dataset.status !== 'current');
+        li.hidden = !ok;
+        if (ok) { any = true; shown++; }
+      });
+      g.hidden = !any;
+    });
+    const empty = document.getElementById('ops-empty');
+    if (empty) empty.hidden = shown > 0;
+  }
+  q?.addEventListener('input', apply);
+  hide?.addEventListener('change', apply);
+</script>
