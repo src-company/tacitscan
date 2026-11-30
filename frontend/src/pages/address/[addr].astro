@@ -15,6 +15,9 @@ import airdropHistory from "../../data/airdrop-history.json";
 const { addr } = Astro.params;
 if (!addr) return Astro.redirect("/");
 
+// Ethereum addresses are served by ./eth/[addr].astro (same URL, rewritten).
+if (/^0x/i.test(addr)) return Astro.rewrite(`/address/eth/${addr}`);
+
 // Accept both P2TR (bech32m, v1 — used by tacit creators/mint authorities
 // and any holder's personal identity address) and P2WPKH (bech32, v0 —
 // what the airdrop fulfiller paid recipients to).
