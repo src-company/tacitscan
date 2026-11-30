@@ -4,6 +4,8 @@ import AssetMetadata from "../../components/AssetMetadata.astro";
 import Layout from "../../layouts/Layout.astro";
 import AssetMark from "../../components/AssetMark.astro";
 import AssetThumb from "../../components/AssetThumb.astro";
+import OpIcon from "../../components/OpIcon.astro";
+import { opInfo, opStory } from "../../lib/ops";
 import { getEnvelope, getEnvelopeByCommitTxid, getCommitmentsByTx, setEnvelopeFee, getDuplicateTickers, getIndexerTipHeight } from "../../lib/queries";
 import { bytesToHex, formatAmount, relativeTime, shortHex, OPCODE_DESCRIPTIONS, describeBadge, describeUnknownEnvelope, displayAssetName } from "../../lib/format";
 import { fetchTxFee, fetchTxIO } from "../../lib/esplora";
@@ -147,6 +149,7 @@ function formatAmtSimple(v: bigint | null | undefined, dec: number): string {
 const ticker = asset?.ticker ?? "the asset";
 const decimals = asset?.decimals ?? 0;
 let summary: { headline: string; detail: string } | null = null;
+const opInfoRow = opInfo(env.opcode);
 switch (env.opcode) {
   case "CETCH":
     summary = {
@@ -235,6 +238,12 @@ switch (env.opcode) {
     break;
 }
 
+// Operations without a hand-written summary above fall back to the catalog's plain-English entry;
+// bridge and shielded-pool operations get a "what this did" story from the decoded public fields.
+const catalogStory = opStory(env.opcode, (env as any).fields ?? null);
+if (!summary && catalogStory) summary = catalogStory;
+if (!summary && opInfoRow) summary = { headline: opInfoRow.title, detail: opInfoRow.summary };
+
 // Format a bridge denom field as a human-readable ETH amount. The field is
 // nominally u256 (`denom_wei` per SPEC-TETH-BRIDGE-AMENDMENT §5.60.1) but
 // the deployed reference implementation stores **Tacit-side 8-decimal base
@@ -295,7 +304,7 @@ const jsonLd = {
         />
       </a>
     )}
-    <h1 style="margin:0">{env.opcode}{asset && <> <span class="muted" style="font-weight:500;">·</span> <a href={`/assets/${asset.assetId}`} style="color:inherit;">{assetDisplay}</a></>}</h1>
+    <h1 style="margin:0"><span style="color:var(--accent-strong)"><OpIcon op={env.opcode} size={24} /></span> {env.opcode}{asset && <> <span class="muted" style="font-weight:500;">·</span> <a href={`/assets/${asset.assetId}`} style="color:inherit;">{assetDisplay}</a></>}</h1>
     <span class={`pill ${env.opcode.toLowerCase()}`} data-tip={describeBadge(env.opcode)}>{env.opcode}</span>
     <span class={env.status === "ok" ? "status-ok" : (unknownInfo?.isForwardCompat ? "status-unknown" : "status-malformed")} style="font-size:12px">
       {env.status === "ok"

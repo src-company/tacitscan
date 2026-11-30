@@ -6,7 +6,7 @@ import { parityEnabled } from "../lib/protocol-queries";
 <div class="searchbar" data-protocol={parityEnabled()}>
   <input
     type="text"
-    placeholder="Search txid, asset_id, ticker, or bc1… address"
+    placeholder="Search txid, asset_id, ticker, bc1… or 0x… address"
     autocomplete="off"
     spellcheck="false"
     id="searchInput"
@@ -34,6 +34,20 @@ import { parityEnabled } from "../lib/protocol-queries";
     return /^(bc|tb)1[02-9ac-hj-np-z]{6,87}$/i.test(q);
   }
 
+  // Ethereum: a 0x address (any case) opens its address page; a 0x transaction hash opens the
+  // protocol view of that transaction. The server validates the checksum.
+  function looksLikeEthAddress(q: string): boolean {
+    return /^0x[0-9a-fA-F]{40}$/.test(q);
+  }
+  function looksLikeEthTx(q: string): boolean {
+    return /^0x[0-9a-fA-F]{64}$/.test(q);
+  }
+  function ethHref(q: string): string | null {
+    if (looksLikeEthAddress(q)) return `/address/${encodeURIComponent(q)}`;
+    if (looksLikeEthTx(q)) return `/protocol/tx/1/${q.toLowerCase()}`;
+    return null;
+  }
+
   async function run(q: string): Promise<void> {
     if (!q) {
       results.classList.remove("open");
@@ -53,11 +67,42 @@ import { parityEnabled } from "../lib/protocol-queries";
       return;
     }
 
+    const eth = ethHref(q);
+    if (eth) {
+      const isAddr = looksLikeEthAddress(q);
+      const short = `${q.slice(0, 12)}…${q.slice(-8)}`;
+      results.innerHTML =
+        `<div class="group">${isAddr ? "address" : "transaction"}</div>` +
+        `<a href="${escape(eth)}"><strong>${escape(short)}</strong> <span class="muted">${isAddr ? "ethereum address" : "ethereum transaction"}</span></a>`;
+      results.classList.add("open");
+      if (isAddr) {
+        // Name a Tacit contract if it is one (in-memory registry, no database).
+        try {
+          const r = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+          const d = r.ok ? await r.json() : null;
+          const c = d?.contracts?.[0];
+          if (c && input.value.trim() === q) {
+            results.innerHTML =
+              `<div class="group">address</div>` +
+              `<a href="${escape(eth)}"><strong>${escape(c.name)}</strong> <span class="muted">Tacit · ${escape(c.family)}</span></a>`;
+          }
+        } catch { /* keep the plain row */ }
+      }
+      return;
+    }
+
     try {
       const r = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
       if (!r.ok) return;
       const data = await r.json();
       let html = "";
+      if (data.contracts?.length) {
+        html += `<div class="group">tacit contracts</div>`;
+        for (const c of data.contracts) {
+          const icon = c.icon ? `<img src="/brand/${c.icon === "tac" ? "logo" : c.icon}.svg" alt="" width="14" height="14" style="vertical-align:-2px;margin-right:6px">` : "";
+          html += `<a href="/address/${c.address}">${icon}<strong>${escape(c.name)}</strong> <span class="muted">${escape(c.family)}</span> · ${c.address.slice(0, 10)}…</a>`;
+        }
+      }
       if (data.assets?.length) {
         html += `<div class="group">assets</div>`;
         for (const a of data.assets) {
@@ -91,6 +136,11 @@ import { parityEnabled } from "../lib/protocol-queries";
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       const q = input.value.trim();
+      const eth = ethHref(q);
+      if (eth) {
+        window.location.href = eth;
+        return;
+      }
       if (looksLikeBech32Address(q)) {
         window.location.href = `/address/${encodeURIComponent(q)}`;
         return;
