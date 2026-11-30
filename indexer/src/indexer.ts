@@ -96,7 +96,11 @@ export function loadConfig(): Config {
 
 function resolveRpcUrls(network: string): string[] {
   // Explicit override wins — comma-separated for multiple endpoints.
-  const explicit = (process.env.BITCOIN_RPC_URL ?? "")
+  const raw = (process.env.BITCOIN_RPC_URL ?? "").trim();
+  // "none" turns the public defaults off: the indexer then reads Bitcoin from
+  // ESPLORA_URL first (an operator's own node), with the fallbacks after it.
+  if (/^(none|off)$/i.test(raw)) return [];
+  const explicit = raw
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
