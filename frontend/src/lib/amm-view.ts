@@ -62,6 +62,17 @@ export interface BtcTx { fee: number | null; vsize: number | null; from: string 
 // Our own Bitcoin node first, the public hosts after it.
 const NODE_API = () => (process.env.TACIT_NODE_API || "https://tacit-node-gw.onrender.com/btc/api").replace(/\/$/, "");
 
+export async function nodeTipHeight(): Promise<number | null> {
+  for (const base of [NODE_API(), "https://mempool.space/api"]) {
+    try {
+      const r = await fetch(`${base}/blocks/tip/height`, { signal: AbortSignal.timeout(3000), headers: { "user-agent": "tacitscan-frontend/0.1" } });
+      const n = r.ok ? Number((await r.text()).trim()) : NaN;
+      if (Number.isInteger(n) && n > 0) return n;
+    } catch { /* the other host */ }
+  }
+  return null;
+}
+
 export async function btcTx(txid: string): Promise<BtcTx | null> {
   for (const base of [NODE_API(), "https://mempool.space/api", "https://blockstream.info/api"]) {
     try {
