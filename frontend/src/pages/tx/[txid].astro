@@ -7,7 +7,7 @@ import AssetThumb from "../../components/AssetThumb.astro";
 import OpIcon from "../../components/OpIcon.astro";
 import AmmTx from "../../components/AmmTx.astro";
 import Fold from "../../components/Fold.astro";
-import { parseAmm, poolInfo, poolRecord, ammView } from "../../lib/amm";
+import { parseAmm, poolInfo, poolRecord, ammView, chainOf } from "../../lib/amm";
 import { specRef } from "../../lib/spec";
 import { ammTokens, btcTx } from "../../lib/amm-view";
 import { opInfo, opStory } from "../../lib/ops";
@@ -142,17 +142,19 @@ if (env.opcode === "CXFER") {
 let amm: any = null;
 const intent = parseAmm(env.opcode, env.rawPayload);
 if (intent && env.status === "ok") {
-  const record = env.chainStatus === "confirmed" ? await poolRecord(intent.kind, env.txid, network) : null;
+  const reveal = await btcTx(env.txid);
+  const chain = chainOf({ status: env.chainStatus, blockHeight: env.blockHeight, blockTime: env.blockTime }, reveal);
+  const record = chain.status === "confirmed" ? await poolRecord(intent.kind, env.txid, network) : null;
   const poolId = intent.kind === "swap" ? intent.poolId : typeof record?.pool_id === "string" ? record.pool_id : null;
   const pool = poolId ? await poolInfo(poolId, network) : null;
-  const view = ammView(intent, { status: env.chainStatus, blockHeight: env.blockHeight }, record, pool);
+  const view = ammView(intent, { status: chain.status, blockHeight: chain.blockHeight }, record, pool);
   const commitTxid = env.commitTxid && env.commitTxid !== "-" ? env.commitTxid : null;
-  const [tokens, reveal, commit] = await Promise.all([
+  const [tokens, commit] = await Promise.all([
     ammTokens([view.assetA, view.assetB]),
-    btcTx(env.txid),
     commitTxid ? btcTx(commitTxid) : Promise.resolve(null),
   ]);
-  amm = { view, tokens, reveal, commit, commitTxid };
+  const depth = chain.blockHeight == null ? 0 : Math.max(1, (tipHeight ?? chain.blockHeight) - chain.blockHeight + 1);
+  amm = { view, tokens, reveal, commit, commitTxid, chain, depth };
 }
 
 // Plain-English summary based on opcode + decoded fields. Used at the
@@ -317,7 +319,7 @@ const jsonLd = {
 
   {amm && (
     <AmmTx view={amm.view} tokens={amm.tokens} txid={env.txid} commitTxid={amm.commitTxid} opcode={env.opcode}
-      blockHeight={env.blockHeight} blockTime={env.blockTime} firstSeenAt={env.firstSeenAt} confirmations={confirmations}
+      blockHeight={amm.chain.blockHeight} blockTime={amm.chain.blockTime} firstSeenAt={env.firstSeenAt} confirmations={amm.depth}
       reveal={amm.reveal} commit={amm.commit} />
   )}
   {!amm && (

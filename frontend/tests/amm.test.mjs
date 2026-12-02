@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 const esbuild = createRequire(require.resolve('astro/package.json'))('esbuild');
 const out = path.join(mkdtempSync(path.join(tmpdir(), 'amm-')), 'amm.mjs');
 writeFileSync(out, esbuild.buildSync({ entryPoints: [new URL('../src/lib/amm.ts', import.meta.url).pathname], bundle: true, format: 'esm', write: false, platform: 'node' }).outputFiles[0].text);
-const { parseAmm, ammView } = await import(out);
+const { parseAmm, ammView, chainOf } = await import(out);
 
 const TETH = '3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34';
 const TAC = 'f0bbe868af10c6c67652a99709bf32048d1aa7194efe3e9a1ef1bde43f94762b';
@@ -75,4 +75,14 @@ test('each operation cites its own part of §3, never the Ethereum pool section'
   assert.match(specRef('T_BTC_SPEND').url, /#310-/);
   assert.match(specRef('UNKNOWN').url, /#3-the-bitcoin-metaprotocol$/);
   for (const op of ['T_SWAP_VAR', 'UNKNOWN']) assert.doesNotMatch(specRef(op).label, /§5/);
+});
+
+test('a row the indexer still holds as unconfirmed takes the node\'s block; nothing else is turned', () => {
+  const mined = { confirmed: true, blockHeight: 978483, blockTime: new Date(1796221668000) };
+  const row = { status: 'mempool', blockHeight: null, blockTime: null };
+  assert.deepEqual(chainOf(row, mined), { status: 'confirmed', blockHeight: 978483, blockTime: mined.blockTime });
+  assert.equal(chainOf(row, { confirmed: false, blockHeight: null, blockTime: null }), row);
+  assert.equal(chainOf(row, null), row);
+  const gone = { status: 'orphaned', blockHeight: 1, blockTime: null };
+  assert.equal(chainOf(gone, mined), gone);
 });

@@ -100,6 +100,16 @@ export function returnReason(reason: string | null | undefined): string {
   return `The pool did not fill it (${r}).`;
 }
 
+// Where the transaction is. The indexer stays a few blocks behind the tip, so a row it still holds as unconfirmed may be mined: the node's answer
+// stands then. It never turns a confirmed or reorganised row back.
+export function chainOf(
+  row: { status: string; blockHeight: number | null; blockTime: Date | string | null },
+  node: { confirmed: boolean; blockHeight: number | null; blockTime: Date | null } | null,
+): { status: string; blockHeight: number | null; blockTime: Date | string | null } {
+  if (row.status === "mempool" && node?.confirmed && node.blockHeight != null) return { status: "confirmed", blockHeight: node.blockHeight, blockTime: node.blockTime };
+  return row;
+}
+
 export function ammStatus(
   kind: AmmIntent["kind"],
   chain: { status: string; blockHeight: number | null },

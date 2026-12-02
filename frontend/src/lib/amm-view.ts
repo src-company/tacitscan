@@ -57,18 +57,24 @@ export async function withAmmLines<T extends { opcode: string; payload?: Uint8Ar
 
 // ── the Bitcoin side of one transaction ──────────────────────────────────────
 
-export interface BtcTx { fee: number | null; vsize: number | null; from: string | null }
+export interface BtcTx { fee: number | null; vsize: number | null; from: string | null; confirmed: boolean; blockHeight: number | null; blockTime: Date | null }
+
+// Our own Bitcoin node first, the public hosts after it.
+const NODE_API = () => (process.env.TACIT_NODE_API || "https://tacit-node-gw.onrender.com/btc/api").replace(/\/$/, "");
 
 export async function btcTx(txid: string): Promise<BtcTx | null> {
-  for (const base of ["https://mempool.space/api", "https://blockstream.info/api"]) {
+  for (const base of [NODE_API(), "https://mempool.space/api", "https://blockstream.info/api"]) {
     try {
       const r = await fetch(`${base}/tx/${txid}`, { signal: AbortSignal.timeout(3000), headers: { "user-agent": "tacitscan-frontend/0.1" } });
       if (!r.ok) continue;
-      const j = (await r.json()) as { fee?: number; weight?: number; vin?: { prevout?: { scriptpubkey_address?: string } }[] };
+      const j = (await r.json()) as { fee?: number; weight?: number; vin?: { prevout?: { scriptpubkey_address?: string } }[]; status?: { confirmed?: boolean; block_height?: number; block_time?: number } };
       return {
         fee: typeof j.fee === "number" ? j.fee : null,
         vsize: typeof j.weight === "number" ? Math.ceil(j.weight / 4) : null,
         from: j.vin?.[0]?.prevout?.scriptpubkey_address ?? null,
+        confirmed: j.status?.confirmed === true && Number.isInteger(j.status.block_height),
+        blockHeight: j.status?.confirmed && Number.isInteger(j.status.block_height) ? j.status.block_height! : null,
+        blockTime: j.status?.confirmed && Number.isInteger(j.status.block_time) ? new Date(j.status.block_time! * 1000) : null,
       };
     } catch { /* the other host */ }
   }
