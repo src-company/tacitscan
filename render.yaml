@@ -77,7 +77,7 @@ services:
       - key: START_HEIGHT
         value: "948241"
       - key: CONFIRMATION_DEPTH
-        value: "3"
+        value: "1"
       - key: ESPLORA_URL
         value: https://mempool.space/api
       - key: ESPLORA_FALLBACK_URL
