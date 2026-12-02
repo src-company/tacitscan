@@ -1169,3 +1169,20 @@ footer.site .footer-part {
 
 /* Image placeholders must yield to native hidden toggles. */
 .asset-thumb [hidden] { display: none !important; }
+
+/* swaps and liquidity in the lists */
+.amm-line { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.amm-tok { display: inline-flex; align-items: center; gap: 4px; color: inherit; font-weight: 600; white-space: nowrap; }
+.amm-tok img { display: block; border-radius: 50%; }
+.amm-pair { display: inline-flex; }
+.amm-pair img { display: block; border-radius: 50%; }
+.amm-pair img + img { margin-left: -8px; }
+.tx-short { display: none; }
+@media (max-width: 640px) {
+  .tx-long { display: none; }
+  .tx-short { display: inline; white-space: nowrap; }
+  table.tx-feed th, table.tx-feed td { width: auto !important; padding-left: 5px; padding-right: 5px; }
+  table.tx-feed td .pill { font-size: 10px; padding-left: 4px; padding-right: 4px; letter-spacing: 0; white-space: normal; max-width: 84px; }
+  table.tx-feed td .mono, table.tx-feed td.mono, table.tx-feed .amm-tok { font-size: 11px; }
+  table.tx-feed th:nth-child(5), table.tx-feed td:nth-child(5) { display: none; }
+}

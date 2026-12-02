@@ -1,0 +1,14 @@
+---
+import AssetThumb from "./AssetThumb.astro";
+import { BRAND_LOGOS } from "../lib/amm";
+import type { AmmToken } from "../lib/amm-view";
+
+interface Props { token: AmmToken | undefined; assetId: string; size?: number }
+const { token, assetId, size = 20 } = Astro.props;
+const brand = BRAND_LOGOS[assetId];
+const ticker = token?.ticker ?? assetId.slice(0, 6);
+---
+
+{brand
+  ? <img class="token-logo" src={brand} alt={ticker} width={size} height={size} />
+  : <AssetThumb imageUri={token?.imageUri ?? null} resolvedImageUrl={token?.resolvedImageUrl ?? null} assetId={assetId} ticker={ticker} size={size} />}
