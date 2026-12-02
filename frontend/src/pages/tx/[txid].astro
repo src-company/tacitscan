@@ -5,6 +5,11 @@ import Layout from "../../layouts/Layout.astro";
 import AssetMark from "../../components/AssetMark.astro";
 import AssetThumb from "../../components/AssetThumb.astro";
 import OpIcon from "../../components/OpIcon.astro";
+import AmmTx from "../../components/AmmTx.astro";
+import Fold from "../../components/Fold.astro";
+import { parseAmm, poolInfo, poolRecord, ammView } from "../../lib/amm";
+import { specRef } from "../../lib/spec";
+import { ammTokens, btcTx } from "../../lib/amm-view";
 import { opInfo, opStory } from "../../lib/ops";
 import { getEnvelope, getEnvelopeByCommitTxid, getCommitmentsByTx, setEnvelopeFee, getDuplicateTickers, getIndexerTipHeight } from "../../lib/queries";
 import { bytesToHex, formatAmount, relativeTime, shortHex, OPCODE_DESCRIPTIONS, describeBadge, describeUnknownEnvelope, displayAssetName } from "../../lib/format";
@@ -130,6 +135,24 @@ let airdropBatch: { recipients: { i: number; a: string | null; v: string | null;
 if (env.opcode === "CXFER") {
   const match = (airdropHistory.batches as any[]).find((b) => b.reveal && String(b.reveal).toLowerCase() === env.txid.toLowerCase());
   if (match) airdropBatch = { recipients: match.recipients, t: match.t };
+}
+
+// A swap, add or remove gets its own layout: what it asked for (public in the transaction) and what the pool did with it (the pool
+// indexer's record). Anything that does not decode falls back to the general page below.
+let amm: any = null;
+const intent = parseAmm(env.opcode, env.rawPayload);
+if (intent && env.status === "ok") {
+  const record = env.chainStatus === "confirmed" ? await poolRecord(intent.kind, env.txid, network) : null;
+  const poolId = intent.kind === "swap" ? intent.poolId : typeof record?.pool_id === "string" ? record.pool_id : null;
+  const pool = poolId ? await poolInfo(poolId, network) : null;
+  const view = ammView(intent, { status: env.chainStatus, blockHeight: env.blockHeight }, record, pool);
+  const commitTxid = env.commitTxid && env.commitTxid !== "-" ? env.commitTxid : null;
+  const [tokens, reveal, commit] = await Promise.all([
+    ammTokens([view.assetA, view.assetB]),
+    btcTx(env.txid),
+    commitTxid ? btcTx(commitTxid) : Promise.resolve(null),
+  ]);
+  amm = { view, tokens, reveal, commit, commitTxid };
 }
 
 // Plain-English summary based on opcode + decoded fields. Used at the
@@ -277,7 +300,7 @@ const jsonLd = {
 ---
 
 <Layout
-  title={`${env.opcode} · ${shortHex(txid, 8, 6)} · tacitscan`}
+  title={`${amm ? amm.view.title : env.opcode} · ${shortHex(txid, 8, 6)} · tacitscan`}
   description={description}
   jsonLd={jsonLd}
 >
@@ -292,6 +315,13 @@ const jsonLd = {
     </section>
   )}
 
+  {amm && (
+    <AmmTx view={amm.view} tokens={amm.tokens} txid={env.txid} commitTxid={amm.commitTxid} opcode={env.opcode}
+      blockHeight={env.blockHeight} blockTime={env.blockTime} firstSeenAt={env.firstSeenAt} confirmations={confirmations}
+      reveal={amm.reveal} commit={amm.commit} />
+  )}
+  {!amm && (
+    <Fragment>
   <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
     {asset && (
       <a href={`/assets/${asset.assetId}`} style="display:inline-flex;align-items:center;text-decoration:none;">
@@ -340,8 +370,12 @@ const jsonLd = {
     </section>
   )}
 
+    </Fragment>
+  )}
+
+  <Fold on={!!amm}>
   {parityEnabled() && <p><a href={`/protocol/tx/${network}/${env.txid}`}>View all input envelopes and protocol fields →</a></p>}
-  <p class="muted">Decoded means the byte format was read. It does not establish protocol acceptance, an unspent balance, or completed reflection.</p>
+  {!amm && <p class="muted">Decoded means the byte format was read. It does not establish protocol acceptance, an unspent balance, or completed reflection.</p>}
   <h2>Transaction</h2>
   <dl class="kv">
     <dt>txid <span class="muted">· reveal</span></dt>
@@ -416,7 +450,7 @@ const jsonLd = {
     <dd>
       {env.opcode}{" "}
       <span class="muted">
-        — see <a href="https://github.com/z0r0z/tacit/blob/main/SPEC.md">SPEC.md §5</a>
+        — see <a href={specRef(env.opcode).url}>SPEC.md {specRef(env.opcode).label}</a>
       </span>
     </dd>
     {
@@ -660,7 +694,7 @@ const jsonLd = {
     </section>
   )}
 
-  <h2>Signatures &amp; proofs</h2>
+  {(env.kernelSig || env.issuerSig || env.rangeproof || env.proofBytes) && <h2>Signatures &amp; proofs</h2>}
   <dl class="kv">
     {
       env.kernelSig && (
@@ -703,4 +737,5 @@ const jsonLd = {
     <dt>payload <span class="muted">({env.rawPayload.length} B)</span></dt>
     <dd class="bytes">{bytesToHex(env.rawPayload)}</dd>
   </dl>
+  </Fold>
 </Layout>

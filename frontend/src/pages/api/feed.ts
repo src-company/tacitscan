@@ -2,6 +2,7 @@ import type { APIRoute } from "astro";
 import { getRecentEnvelopes, getDuplicateTickers } from "../../lib/queries";
 import { displayAssetName } from "../../lib/format";
 import { identiconSvg } from "../../lib/identicon";
+import { withAmmLines } from "../../lib/amm-view";
 
 export const prerender = false;
 
@@ -11,7 +12,8 @@ export const GET: APIRoute = async () => {
     getRecentEnvelopes(25),
     getDuplicateTickers(network),
   ]);
-  const rows = recent.map((r) => ({
+  const rows = (await withAmmLines(recent, network)).map((r) => ({
+    amm: r.amm,
     txid: r.txid,
     opcode: r.opcode,
     assetId: r.assetId,

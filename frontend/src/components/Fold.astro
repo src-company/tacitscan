@@ -1,0 +1,20 @@
+---
+// The protocol-level fields, tucked away when a page already tells the story in plain words.
+interface Props { on: boolean }
+const { on } = Astro.props;
+---
+
+{on
+  ? (
+    <details class="more-details">
+      <summary>More details <span class="muted">· protocol fields and raw data</span></summary>
+      <p class="muted" style="font-size:12px">Decoding a transaction shows what it asks for. Whether the pool accepted it is the pool indexer's record, shown above.</p>
+      <slot />
+    </details>
+  )
+  : <slot />}
+
+<style>
+  .more-details { margin-top: 18px; }
+  .more-details > summary { cursor: pointer; font-weight: 600; padding: 10px 0; }
+</style>

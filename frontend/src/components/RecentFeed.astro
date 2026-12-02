@@ -21,12 +21,12 @@ const initialJson = JSON.stringify(initialRows);
 ---
 
 <div id="feed" data-initial={initialJson}>
-  <table class="list">
+  <table class="list tx-feed">
     <thead>
       <tr>
-        <th style="width: 90px">opcode</th>
+        <th style="width: 120px">what</th>
         <th>txid</th>
-        <th style="width: 130px">asset</th>
+        <th style="width: 36%">tokens</th>
         <th style="width: 100px">block</th>
         <th style="width: 110px">when</th>
       </tr>
@@ -79,11 +79,18 @@ const initialJson = JSON.stringify(initialRows);
             : `<span class="mono">${r.blockHeight ?? ""}</span>`;
           const whenSrc = isMempool ? r.firstSeenAt : r.blockTime;
           const whenCell = whenSrc ? relTime(whenSrc) : "";
+          // swaps and liquidity say what was asked for, in tokens
+          const what = r.amm ? r.amm.title : r.opcode;
+          const tokens = r.amm && r.amm.parts.length
+            ? `<span class="amm-line">${r.amm.parts.map((p) => p.token
+                ? `<a href="/assets/${escape(p.token)}" class="amm-tok">${p.logo ? `<img src="${escape(p.logo)}" alt="" width="16" height="16">` : ""}${escape(p.text)}</a>`
+                : `<span class="muted">${escape(p.text)}</span>`).join(" ")}</span>`
+            : tickerCell;
           return `
           <tr>
-            <td><span class="pill ${opcls}" data-tip="${escape(tip)}">${escape(r.opcode)}</span></td>
-            <td><a href="/tx/${r.txid}" class="mono">${r.txid.slice(0, 16)}…${r.txid.slice(-6)}</a></td>
-            <td>${tickerCell}</td>
+            <td><span class="pill ${opcls}" data-tip="${escape(tip)}">${escape(what)}</span></td>
+            <td><a href="/tx/${r.txid}" class="mono"><span class="tx-long">${r.txid.slice(0, 16)}…${r.txid.slice(-6)}</span><span class="tx-short">${r.txid.slice(0, 4)}…${r.txid.slice(-4)}</span></a></td>
+            <td>${tokens}</td>
             <td>${blockCell}</td>
             <td class="muted">${whenCell}</td>
           </tr>`;

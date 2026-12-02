@@ -8,6 +8,7 @@ import { shortHex, relativeTime, formatAmount, describeBadge, displayAssetName }
 import { fetchChainTip, lagToHuman } from "../lib/tip";
 import AssetThumb from "../components/AssetThumb.astro";
 import AssetMark from "../components/AssetMark.astro";
+import { withAmmLines } from "../lib/amm-view";
 
 const network = import.meta.env.PUBLIC_NETWORK ?? "mainnet";
 
@@ -34,6 +35,7 @@ const [recent, cursor, statsRow, recentAssets, tip, duplicates, recentBlocks] = 
 
 const s = statsRow[0] ?? { assets: 0, envelopes: 0, cetch: 0, t_petch: 0 };
 
+const latest = await withAmmLines(recent, network);
 const lag = tip !== null && cursor ? Math.max(0, tip - cursor.lastIndexedHeight) : null;
 const syncState =
   lag === null ? "unknown" : lag <= 5 ? "synced" : lag <= 100 ? "behind" : "far-behind";
@@ -155,22 +157,34 @@ const homeJsonLd = [
                 </td>
               </tr>
             ) : (
-              recent.map((r) => (
+              latest.map((r) => (
                 <tr>
                   <td class="icon-cell">
-                    <span class="opcode-icon">
-                      {r.opcode.replace(/^T_/, "").slice(0, 4)}
-                    </span>
+                    {r.amm && r.amm.parts.some((p) => "token" in p && p.logo) ? (
+                      <span class="amm-pair">
+                        {r.amm.parts.map((p) => "token" in p && p.logo ? <img src={p.logo} alt="" width="22" height="22" /> : null)}
+                      </span>
+                    ) : (
+                      <span class="opcode-icon">
+                        {r.opcode.replace(/^T_/, "").slice(0, 4)}
+                      </span>
+                    )}
                   </td>
                   <td>
                     <div>
-                      <span class={`pill ${r.opcode.toLowerCase()}`} data-tip={describeBadge(r.opcode)}>{r.opcode}</span>
+                      <span class={`pill ${r.opcode.toLowerCase()}`} data-tip={describeBadge(r.opcode)}>{r.amm?.title ?? r.opcode}</span>
                       <a href={`/tx/${r.txid}`} class="mono" style="margin-left:8px">
                         {shortHex(r.txid, 10, 6)}
                       </a>
                     </div>
                     <div class="muted" style="font-size:12px;margin-top:2px;display:inline-flex;align-items:center">
-                      {r.ticker && r.assetId ? (
+                      {r.amm && r.amm.parts.length > 0 ? (
+                        <span class="amm-line">
+                          {r.amm.parts.map((p) => "token" in p
+                            ? <a href={`/assets/${p.token}`} class="amm-tok">{p.logo && <img src={p.logo} alt="" width="16" height="16" />}{p.text}</a>
+                            : <span>{p.text}</span>)}
+                        </span>
+                      ) : r.ticker && r.assetId ? (
                         <a href={`/assets/${r.assetId}`} style="display:inline-flex;align-items:center">
                           <strong>{displayAssetName(r.ticker, r.assetId, duplicates.has(r.ticker))}</strong>
                           <AssetMark assetId={r.assetId} size={12} />

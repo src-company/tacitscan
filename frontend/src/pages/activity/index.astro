@@ -1,6 +1,7 @@
 ---
 import Layout from "../../layouts/Layout.astro";
 import AssetMark from "../../components/AssetMark.astro";
+import { withAmmLines } from "../../lib/amm-view";
 import { getEnvelopesPage, getEnvelopesCount, getDuplicateTickers, getOpcodeCounts } from "../../lib/queries";
 import { shortHex, formatAmount, relativeTime, describeBadge, displayAssetName, OPCODE_DESCRIPTIONS } from "../../lib/format";
 
@@ -20,6 +21,7 @@ const [rows, total, duplicates, opcodeCounts] = await Promise.all([
   getOpcodeCounts(),
 ]);
 
+const listed = await withAmmLines(rows, network);
 const totalPages = Math.max(1, Math.ceil(total / PAGE));
 const currentPage = Math.min(page, totalPages - 1);
 // Build the opcode filter chips. Order by descending count so the most
@@ -81,12 +83,12 @@ const pages = buildPageList(currentPage, totalPages);
   </div>
 
   <div class="card" style="padding:0">
-    <table class="list">
+    <table class="list tx-feed">
       <thead>
         <tr>
-          <th style="width:90px">opcode</th>
+          <th style="width:120px">what</th>
           <th>txid</th>
-          <th style="width:130px">asset</th>
+          <th style="width:36%">tokens</th>
           <th style="width:100px;text-align:right">block</th>
           <th style="width:110px">when</th>
         </tr>
@@ -99,22 +101,28 @@ const pages = buildPageList(currentPage, totalPages);
             </td>
           </tr>
         ) : (
-          rows.map((r) => {
+          listed.map((r) => {
             const isMempool = r.chainStatus === "mempool";
             const label = r.ticker && r.assetId ? displayAssetName(r.ticker, r.assetId, duplicates.has(r.ticker)) : null;
             return (
               <tr>
                 <td>
-                  <span class={`pill ${r.opcode.toLowerCase()}`} data-tip={OPCODE_DESCRIPTIONS[r.opcode] ?? r.opcode}>{r.opcode}</span>
+                  <span class={`pill ${r.opcode.toLowerCase()}`} data-tip={OPCODE_DESCRIPTIONS[r.opcode] ?? r.opcode}>{r.amm?.title ?? r.opcode}</span>
                 </td>
                 <td>
-                  <a href={`/tx/${r.txid}`} class="mono">{shortHex(r.txid, 14, 6)}</a>
+                  <a href={`/tx/${r.txid}`} class="mono"><span class="tx-long">{shortHex(r.txid, 14, 6)}</span><span class="tx-short">{shortHex(r.txid, 4, 4)}</span></a>
                   {r.publicAmount != null && r.decimals != null && (
                     <span class="muted" style="font-size:12px;margin-left:6px">· {formatAmount(r.publicAmount, r.decimals)}</span>
                   )}
                 </td>
                 <td>
-                  {label && r.assetId ? (
+                  {r.amm && r.amm.parts.length > 0 ? (
+                    <span class="amm-line">
+                      {r.amm.parts.map((p) => "token" in p
+                        ? <a href={`/assets/${p.token}`} class="amm-tok">{p.logo && <img src={p.logo} alt="" width="16" height="16" />}{p.text}</a>
+                        : <span class="muted">{p.text}</span>)}
+                    </span>
+                  ) : label && r.assetId ? (
                     <a href={`/assets/${r.assetId}`} style="display:inline-flex;align-items:center;gap:4px">
                       <strong>{label}</strong>
                       <AssetMark assetId={r.assetId} size={12} />

@@ -1,0 +1,199 @@
+---
+// A pool operation laid out the way people read a transaction: what happened in one line, then the facts.
+import TokenLogo from "./TokenLogo.astro";
+import { formatAmount, relativeTime, shortHex } from "../lib/format";
+import { specRef } from "../lib/spec";
+import type { AmmView, AmmLeg } from "../lib/amm";
+import type { AmmToken, BtcTx } from "../lib/amm-view";
+
+interface Props {
+  view: AmmView;
+  tokens: Record<string, AmmToken>;
+  txid: string;
+  commitTxid: string | null;
+  opcode: string;
+  blockHeight: number | null;
+  blockTime: Date | string | null;
+  firstSeenAt: Date | string | null;
+  confirmations: number;
+  reveal: BtcTx | null;
+  commit: BtcTx | null;
+}
+const { view, tokens, txid, commitTxid, opcode, blockHeight, blockTime, firstSeenAt, confirmations, reveal, commit } = Astro.props;
+const { intent, status } = view;
+
+const name = (id: string) => tokens[id]?.ticker ?? `${id.slice(0, 6)}…`;
+const amt = (l: AmmLeg) => (l.amount == null ? "" : `${l.approx ? "≈ " : ""}${formatAmount(l.amount, tokens[l.assetId]?.decimals ?? 0)}`);
+const pair = view.assetA && view.assetB ? `${name(view.assetA)} / ${name(view.assetB)}` : null;
+
+// "1 X = n Y", to six significant figures
+function rate(inL: AmmLeg | undefined, outL: AmmLeg | undefined): string | null {
+  if (!inL?.amount || !outL?.amount) return null;
+  const a = Number(inL.amount) / 10 ** (tokens[inL.assetId]?.decimals ?? 0), b = Number(outL.amount) / 10 ** (tokens[outL.assetId]?.decimals ?? 0);
+  if (!(a > 0 && b > 0)) return null;
+  const f = (v: number) => v.toLocaleString("en-US", { maximumSignificantDigits: 6 });
+  return `1 ${name(inL.assetId)} = ${f(b / a)} ${name(outL.assetId)}  ·  1 ${name(outL.assetId)} = ${f(a / b)} ${name(inL.assetId)}`;
+}
+const filled = intent.kind === "swap" && status.tone !== "returned";
+const price = filled ? rate(view.paid[0], view.got[0]) : null;
+const minOut = intent.kind === "swap" && view.got[0] && status.tone !== "returned"
+  ? `${formatAmount(intent.minOut, tokens[view.got[0].assetId]?.decimals ?? 0)} ${name(view.got[0].assetId)}` : null;
+
+const verb = intent.kind === "swap"
+  ? (status.tone === "done" ? "Swapped" : status.tone === "returned" ? "Tried to swap" : "Swapping")
+  : intent.kind === "add"
+    ? (status.tone === "done" ? "Added" : status.tone === "returned" ? "Tried to add" : "Adding")
+    : (status.tone === "done" ? "Removed" : status.tone === "returned" ? "Tried to remove" : "Removing");
+
+const moves: { dir: "in" | "out"; leg: AmmLeg }[] = [
+  ...view.paid.map((leg) => ({ dir: "in" as const, leg })),
+  ...view.got.map((leg) => ({ dir: "out" as const, leg })),
+];
+const fees = [reveal?.fee, commit?.fee].filter((x): x is number => typeof x === "number");
+const feeTotal = fees.length ? fees.reduce((a, b) => a + b, 0) : null;
+const feeRate = reveal?.fee != null && reveal.vsize ? reveal.fee / reveal.vsize : null;
+const from = commit?.from ?? null;
+---
+
+<div class="amm-head">
+  <h1>{view.title}</h1>
+  <span class={`amm-status amm-${status.tone}`}>{status.tone === "done" ? "✓ " : status.tone === "returned" ? "↩ " : status.tone === "waiting" ? "◔ " : ""}{status.label}</span>
+  <span class="amm-op mono" title="Protocol operation">{opcode}</span>
+</div>
+
+<section class="card amm-action" aria-label="What happened">
+  <span class="amm-verb">{verb}</span>
+  {intent.kind === "remove" && <span class="amm-chunk">{intent.shares.toLocaleString("en-US")} pool shares</span>}
+  {view.paid.map((l, i) => (
+    <>
+      {i > 0 && <span class="amm-word">and</span>}
+      <span class="amm-chunk"><TokenLogo token={tokens[l.assetId]} assetId={l.assetId} size={26} /><b>{amt(l)}</b> <a href={`/assets/${l.assetId}`}>{name(l.assetId)}</a></span>
+    </>
+  ))}
+  {intent.kind === "swap" && status.tone !== "returned" && <span class="amm-word">for</span>}
+  {intent.kind === "remove" && view.got.length > 0 && <span class="amm-word">for</span>}
+  {(intent.kind === "swap" && status.tone !== "returned") || intent.kind === "remove"
+    ? view.got.map((l, i) => (
+        <>
+          {i > 0 && <span class="amm-word">and</span>}
+          <span class="amm-chunk"><TokenLogo token={tokens[l.assetId]} assetId={l.assetId} size={26} /><b>{amt(l)}</b> <a href={`/assets/${l.assetId}`}>{name(l.assetId)}</a></span>
+        </>
+      ))
+    : null}
+  {intent.kind === "swap" && view.paid.length === 0 && <span class="muted">tokens in a pool the indexer does not list</span>}
+  {pair && <span class="amm-word">{intent.kind === "remove" ? "from the" : intent.kind === "add" ? "to the" : "in the"} <a href="/protocol/pools">{pair}</a> pool</span>}
+</section>
+{status.detail && <p class={`amm-note amm-note-${status.tone}`}>{status.detail}</p>}
+
+<section class="card amm-overview">
+  <dl>
+    <dt>Transaction</dt>
+    <dd><span class="mono amm-hash">{txid}</span> <button type="button" class="amm-copy" data-copy={txid} aria-label="Copy transaction id">Copy</button></dd>
+
+    <dt>Status</dt>
+    <dd><span class={`amm-status amm-${status.tone}`}>{status.label}</span>
+      {confirmations > 0 && <span class="muted"> · {confirmations.toLocaleString()} Bitcoin confirmation{confirmations === 1 ? "" : "s"}</span>}</dd>
+
+    <dt>Block</dt>
+    <dd>{blockHeight != null
+      ? <><a class="mono" href={`/blocks`}>{blockHeight.toLocaleString("en-US")}</a>{blockTime && <span class="muted"> · {relativeTime(blockTime)} · {new Date(blockTime).toISOString().replace("T", " ").slice(0, 19)} UTC</span>}</>
+      : <span class="muted">Not mined yet{firstSeenAt ? ` · first seen ${relativeTime(firstSeenAt)}` : ""}</span>}</dd>
+
+    {from && (<>
+      <dt>From</dt>
+      <dd><a class="mono" href={`/address/${from}`}>{from}</a> <button type="button" class="amm-copy" data-copy={from} aria-label="Copy address">Copy</button>
+        <div class="muted amm-sub">The Bitcoin address that paid for this transaction.</div></dd>
+    </>)}
+
+    {view.poolId && (<>
+      <dt>Pool</dt>
+      <dd><a href="/protocol/pools">{pair ?? "Pool"}</a> <span class="mono muted">{shortHex(view.poolId, 10, 6)}</span></dd>
+    </>)}
+
+    {moves.length > 0 && (<>
+      <dt>Tokens moved</dt>
+      <dd>
+        {moves.map(({ dir, leg }) => (
+          <div class="amm-move">
+            <span class={`amm-dir amm-dir-${dir}`}>{dir === "in" ? "To pool" : status.tone === "returned" ? "Returned" : "From pool"}</span>
+            <TokenLogo token={tokens[leg.assetId]} assetId={leg.assetId} size={20} />
+            <b>{amt(leg)}</b> <a href={`/assets/${leg.assetId}`}>{name(leg.assetId)}</a>
+            {leg.approx && <span class="muted">expected</span>}
+          </div>
+        ))}
+        {intent.kind !== "swap" && view.shares != null && status.tone !== "returned" && (
+          <div class="amm-move">
+            <span class={`amm-dir amm-dir-${intent.kind === "add" ? "out" : "in"}`}>{intent.kind === "add" ? "Shares issued" : "Shares burned"}</span>
+            <b>{view.shares.toLocaleString("en-US")}</b> <span>pool shares</span>
+          </div>
+        )}
+        {view.got.length > 0 && status.tone !== "waiting" && <div class="muted amm-sub">What the pool paid is read from the pool indexer's record.</div>}
+      </dd>
+    </>)}
+
+    {price && (<><dt>{status.tone === "done" ? "Price" : "Expected price"}</dt><dd>{price}</dd></>)}
+    {minOut && (<><dt>Lowest accepted</dt><dd>{minOut}<div class="muted amm-sub">If the pool could give less than this, the tokens come back.</div></dd></>)}
+    {intent.kind === "swap" && view.feeBps != null && (<><dt>Pool fee</dt><dd>{(view.feeBps / 100).toFixed(2)}%</dd></>)}
+
+    <dt>Bitcoin fee</dt>
+    <dd>{feeTotal != null
+      ? <>{feeTotal.toLocaleString("en-US")} sats{commit?.fee != null && reveal?.fee != null && <span class="muted"> · with its funding transaction</span>}{feeRate != null && <span class="muted"> · {feeRate.toFixed(2)} sat/vB</span>}</>
+      : <span class="muted">—</span>}</dd>
+
+    {intent.kind === "swap" && status.tone === "waiting" && (<><dt>Expires</dt><dd>At Bitcoin block {intent.expiryHeight.toLocaleString("en-US")}</dd></>)}
+
+    {commitTxid && commitTxid !== "-" && (<>
+      <dt>Funding transaction</dt>
+      <dd><a class="mono amm-hash" href={`https://mempool.space/tx/${commitTxid}`} rel="noopener noreferrer" target="_blank">{shortHex(commitTxid, 16, 8)}</a></dd>
+    </>)}
+
+    <dt>How it works</dt>
+    <dd><a href={specRef(opcode).url} rel="noopener noreferrer" target="_blank">SPEC.md {specRef(opcode).label} ↗</a></dd>
+
+    <dt>Also on</dt>
+    <dd><a href={`https://mempool.space/tx/${txid}`} rel="noopener noreferrer" target="_blank">mempool.space ↗</a></dd>
+  </dl>
+</section>
+
+<script>
+  for (const b of document.querySelectorAll<HTMLButtonElement>(".amm-copy")) {
+    b.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(b.dataset.copy ?? ""); b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1200); } catch { /* clipboard blocked */ }
+    });
+  }
+</script>
+
+<style>
+  .amm-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+  .amm-head h1 { margin: 0; }
+  .amm-op { margin-left: auto; font-size: 11px; color: var(--text-muted); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; }
+  .amm-status { font-size: 12px; font-weight: 600; border-radius: 999px; padding: 2px 10px; background: var(--blue-bg); color: var(--text-secondary); }
+  .amm-done { background: var(--green-bg); color: #00755f; }
+  .amm-waiting { background: var(--orange-bg); color: var(--accent-strong); }
+  .amm-returned { background: var(--yellow-bg); color: #8a6a00; }
+  .amm-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 18px 18px; font-size: 18px; line-height: 1.4; }
+  .amm-verb { font-weight: 700; }
+  .amm-word { color: var(--text-muted); }
+  .amm-chunk { display: inline-flex; align-items: center; gap: 6px; }
+  .amm-chunk b { font-variant-numeric: tabular-nums; }
+  .amm-note { margin: 10px 2px 0; font-size: 13px; color: var(--text-secondary); }
+  .amm-note-returned { color: #8a6a00; }
+  .amm-overview { margin-top: 14px; padding: 4px 18px; }
+  .amm-overview dl { display: grid; grid-template-columns: 170px minmax(0, 1fr); margin: 0; }
+  .amm-overview dt, .amm-overview dd { margin: 0; padding: 11px 0; border-top: 1px solid var(--border); }
+  .amm-overview dt { color: var(--text-muted); }
+  .amm-overview dt:first-of-type, .amm-overview dt:first-of-type + dd { border-top: 0; }
+  .amm-hash, .amm-overview dd > a.mono { word-break: break-all; }
+  .amm-sub { font-size: 12px; margin-top: 3px; }
+  .amm-move { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 3px 0; }
+  .amm-dir { min-width: 92px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+  .amm-copy { font: inherit; font-size: 11px; border: 1px solid var(--border-strong); background: var(--bg); border-radius: 4px; padding: 0 6px; cursor: pointer; color: var(--text-secondary); }
+  :global(.token-logo) { display: block; flex: none; border-radius: 50%; }
+  @media (max-width: 640px) {
+    .amm-action { font-size: 16px; }
+    .amm-overview dl { grid-template-columns: 1fr; }
+    .amm-overview dt { padding-bottom: 0; }
+    .amm-overview dd { border-top: 0; padding-top: 4px; }
+    .amm-op { margin-left: 0; }
+  }
+</style>

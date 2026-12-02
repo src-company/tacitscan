@@ -20,6 +20,7 @@ export async function getRecentEnvelopes(limit = 25) {
       publicAmount: schema.envelopes.publicAmount,
       ticker: schema.assets.ticker,
       decimals: schema.assets.decimals,
+      payload: sql<Uint8Array | null>`CASE WHEN ${schema.envelopes.opcode} IN ('T_SWAP_VAR','T_LP_ADD','T_LP_REMOVE') THEN ${schema.envelopes.rawPayload} END`,
     })
     .from(schema.envelopes)
     .leftJoin(schema.assets, eq(schema.envelopes.assetId, schema.assets.assetId))
@@ -352,6 +353,7 @@ export async function getEnvelopesPage(opts: { limit?: number; offset?: number; 
       publicAmount: schema.envelopes.publicAmount,
       ticker: schema.assets.ticker,
       decimals: schema.assets.decimals,
+      payload: sql<Uint8Array | null>`CASE WHEN ${schema.envelopes.opcode} IN ('T_SWAP_VAR','T_LP_ADD','T_LP_REMOVE') THEN ${schema.envelopes.rawPayload} END`,
     })
     .from(schema.envelopes)
     .leftJoin(schema.assets, eq(schema.envelopes.assetId, schema.assets.assetId))
