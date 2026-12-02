@@ -137,7 +137,9 @@ const from = commit?.from ?? null;
 
     <dt>Bitcoin fee</dt>
     <dd>{feeTotal != null
-      ? <>{feeTotal.toLocaleString("en-US")} sats{commit?.fee != null && reveal?.fee != null && <span class="muted"> · with its funding transaction</span>}{feeRate != null && <span class="muted"> · {feeRate.toFixed(2)} sat/vB</span>}</>
+      ? <>{feeTotal.toLocaleString("en-US")} sats{commit?.fee != null && reveal?.fee != null
+          ? <span class="muted"> · this transaction {reveal.fee.toLocaleString("en-US")}{feeRate != null && <> ({feeRate.toFixed(2)} sat/vB)</>} + its funding transaction {commit.fee.toLocaleString("en-US")}</span>
+          : feeRate != null && <span class="muted"> · {feeRate.toFixed(2)} sat/vB</span>}</>
       : <span class="muted">—</span>}</dd>
 
     {intent.kind === "swap" && status.tone === "waiting" && (<><dt>Expires</dt><dd>At Bitcoin block {intent.expiryHeight.toLocaleString("en-US")}</dd></>)}

@@ -9,7 +9,7 @@ import AmmTx from "../../components/AmmTx.astro";
 import Fold from "../../components/Fold.astro";
 import { parseAmm, poolInfo, poolRecord, ammView, chainOf } from "../../lib/amm";
 import { specRef } from "../../lib/spec";
-import { ammTokens, btcTx } from "../../lib/amm-view";
+import { ammTokens, btcTx, nodeTipHeight } from "../../lib/amm-view";
 import { opInfo, opStory } from "../../lib/ops";
 import { getEnvelope, getEnvelopeByCommitTxid, getCommitmentsByTx, setEnvelopeFee, getDuplicateTickers, getIndexerTipHeight } from "../../lib/queries";
 import { bytesToHex, formatAmount, relativeTime, shortHex, OPCODE_DESCRIPTIONS, describeBadge, describeUnknownEnvelope, displayAssetName } from "../../lib/format";
@@ -40,7 +40,8 @@ if (!row) {
   Astro.response.status = 404;
   return new Response(`No Tacit envelope at txid ${txid}`, { status: 404 });
 }
-const { env, asset } = row;
+const { asset } = row;
+let env = row.env;
 const commitments = await getCommitmentsByTx(txid);
 const network = import.meta.env.PUBLIC_NETWORK ?? "mainnet";
 const duplicates = asset ? await getDuplicateTickers(network) : new Set<string>();
@@ -59,7 +60,18 @@ const unknownInfo = env.opcode === "UNKNOWN" ? describeUnknownEnvelope(env.decod
 //   2-5   — green ("confirmed but recent")
 //   6+    — deep green ("final")
 //   orphaned — gray ("reorged out")
-const tipHeight = await getIndexerTipHeight(network);
+let tipHeight = await getIndexerTipHeight(network);
+// The indexer stays behind the tip, so for a pool operation the node is asked: where the transaction is, and how deep. Everything on the page,
+// "More details" included, then reads the same answer.
+const ammIntent = parseAmm(env.opcode, env.rawPayload);
+let ammReveal: Awaited<ReturnType<typeof btcTx>> = null;
+if (ammIntent && env.status === "ok") {
+  const [r, nodeTip] = await Promise.all([btcTx(env.txid), nodeTipHeight()]);
+  ammReveal = r;
+  const at = chainOf({ status: env.chainStatus, blockHeight: env.blockHeight, blockTime: env.blockTime }, r);
+  env = { ...env, chainStatus: at.status as typeof env.chainStatus, blockHeight: at.blockHeight, blockTime: at.blockTime as typeof env.blockTime };
+  if (nodeTip != null && (tipHeight == null || nodeTip > tipHeight)) tipHeight = nodeTip;
+}
 const confirmations =
   env.chainStatus === "mempool" || env.blockHeight == null || tipHeight == null
     ? 0
@@ -140,10 +152,10 @@ if (env.opcode === "CXFER") {
 // A swap, add or remove gets its own layout: what it asked for (public in the transaction) and what the pool did with it (the pool
 // indexer's record). Anything that does not decode falls back to the general page below.
 let amm: any = null;
-const intent = parseAmm(env.opcode, env.rawPayload);
+const intent = ammIntent;
 if (intent && env.status === "ok") {
-  const reveal = await btcTx(env.txid);
-  const chain = chainOf({ status: env.chainStatus, blockHeight: env.blockHeight, blockTime: env.blockTime }, reveal);
+  const reveal = ammReveal;
+  const chain = { status: env.chainStatus, blockHeight: env.blockHeight, blockTime: env.blockTime };
   const record = chain.status === "confirmed" ? await poolRecord(intent.kind, env.txid, network) : null;
   const poolId = intent.kind === "swap" ? intent.poolId : typeof record?.pool_id === "string" ? record.pool_id : null;
   const pool = poolId ? await poolInfo(poolId, network) : null;
@@ -153,8 +165,7 @@ if (intent && env.status === "ok") {
     ammTokens([view.assetA, view.assetB]),
     commitTxid ? btcTx(commitTxid) : Promise.resolve(null),
   ]);
-  const depth = chain.blockHeight == null ? 0 : Math.max(1, (tipHeight ?? chain.blockHeight) - chain.blockHeight + 1);
-  amm = { view, tokens, reveal, commit, commitTxid, chain, depth };
+  amm = { view, tokens, reveal, commit, commitTxid };
 }
 
 // Plain-English summary based on opcode + decoded fields. Used at the
@@ -319,7 +330,7 @@ const jsonLd = {
 
   {amm && (
     <AmmTx view={amm.view} tokens={amm.tokens} txid={env.txid} commitTxid={amm.commitTxid} opcode={env.opcode}
-      blockHeight={amm.chain.blockHeight} blockTime={amm.chain.blockTime} firstSeenAt={env.firstSeenAt} confirmations={amm.depth}
+      blockHeight={env.blockHeight} blockTime={env.blockTime} firstSeenAt={env.firstSeenAt} confirmations={confirmations}
       reveal={amm.reveal} commit={amm.commit} />
   )}
   {!amm && (
@@ -398,9 +409,9 @@ const jsonLd = {
     {env.blockHeight !== null && env.blockHeight !== undefined ? (
       <>
         <dt>block</dt>
-        <dd class="mono">{env.blockHeight} <span class="muted">· tx_index {env.txIndex}</span></dd>
+        <dd class="mono">{env.blockHeight} {env.txIndex != null && <span class="muted">· tx_index {env.txIndex}</span>}</dd>
         <dt>block_hash</dt>
-        <dd class="mono">{env.blockHash}</dd>
+        <dd class="mono">{env.blockHash ?? "—"}</dd>
         <dt>block_time</dt>
         <dd>{env.blockTime ? new Date(env.blockTime).toISOString() : "—"} {env.blockTime && <span class="muted">· {relativeTime(env.blockTime)}</span>}</dd>
       </>
