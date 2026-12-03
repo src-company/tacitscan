@@ -2,7 +2,6 @@
 // Public free instances: mempool.space, blockstream.info.
 // Same interface ports cleanly to a managed provider later — just swap
 // the BitcoinDataSource impl.
-import { AbortError } from "p-retry";
 import type { BitcoinDataSource, FullBlock } from "./source.js";
 
 export interface EsploraTx {
@@ -55,10 +54,8 @@ export interface EsploraBlock {
 
 export class EsploraClient implements BitcoinDataSource {
   readonly name: string;
-  // Timestamp (ms) until which we hold off firing the next request. A 429
-  // pushes this forward so the whole client self-paces under throttling
-  // instead of hammering the endpoint and tripping more rate limits.
-  private paceUntil = 0;
+  private partialBlock?: { hash: string; txCount: number; pages: EsploraTx[][] };
+  private readonly cooldowns = new Map<string, number>();
   constructor(
     private readonly primary: string,
     private readonly fallback?: string,
@@ -74,6 +71,9 @@ export class EsploraClient implements BitcoinDataSource {
   async fetchBlock(height: number): Promise<FullBlock> {
     const hash = await this.getBlockHashByHeight(height);
     const block = await this.getBlock(hash);
+    if (block.id !== hash || block.height !== height || !Number.isSafeInteger(block.tx_count) || block.tx_count < 1) {
+      throw new Error(`Invalid Esplora block metadata for height ${height}`);
+    }
     const txs = await this.getAllBlockTxs(hash, block.tx_count);
     return {
       hash: block.id,
@@ -97,80 +97,37 @@ export class EsploraClient implements BitcoinDataSource {
     return this.request(path, (r) => r.text());
   }
 
-  // Rate-limit-aware fetch with endpoint failover.
-  //
-  // The public Esplora instances we fall back to (mempool.space) throttle
-  // hard. Rather than let a 429 bubble up and take down the walker, we
-  // honor Retry-After, back off, and keep retrying — the indexer simply
-  // slows down under load instead of failing. A genuine 404 is the only
-  // terminal outcome (AbortError, so withFallback can try another source).
-  // Other transient errors get a bounded retry; if they still fail we throw
-  // and the walker loop in runIndexer() catches, sleeps, and retries the
-  // whole iteration — so nothing here can crash the process.
+  // Retry a transient network failure once. A throttled host stays out of
+  // rotation across requests; the caller can immediately use its next source.
   private async request<T>(path: string, parse: (r: Response) => Promise<T>): Promise<T> {
-    // How many non-rate-limit transient failures to tolerate before
-    // throwing back to the loop guard. 429s are NOT counted against this —
-    // they retry until they clear.
-    const maxTransientAttempts = 6;
-    let transientAttempts = 0;
-    let rlAttempts = 0;
-    while (true) {
-      // Respect any cooldown a prior 429 imposed.
-      const wait = this.paceUntil - Date.now();
-      if (wait > 0) await sleep(wait);
-
-      let lastErr: unknown;
-      let rateLimited = false;
-      let retryAfterMs = 0;
+    let lastError: unknown = new Error(`All ${this.name} endpoints are cooling down`);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let transient = false;
       for (const base of this.endpoints()) {
+        if ((this.cooldowns.get(base) ?? 0) > Date.now()) continue;
         try {
-          const r = await fetch(`${base}${path}`, {
+          const response = await fetch(base + path, {
             headers: { "user-agent": "tacitscan-indexer/0.1", ...this.authHeaders },
-            // Hard ceiling so a hung connection can't trap the loop.
             signal: AbortSignal.timeout(15_000),
           });
-          // Auth / billing / not-found: retrying won't help. Throw terminal
-          // so withFallback moves to the next source immediately instead of
-          // burning the transient-retry budget on a hard-down endpoint
-          // (e.g. Maestro 402 "payment required", a lapsed-plan 403, a 404).
-          if (TERMINAL_STATUSES.has(r.status)) throw new AbortError(`HTTP ${r.status}: ${path}`);
-          if (r.status === 429) {
-            rateLimited = true;
-            retryAfterMs = Math.max(retryAfterMs, parseRetryAfter(r.headers.get("retry-after")));
-            lastErr = new Error(`HTTP 429 from ${base}${path}`);
-            continue; // try the other endpoint before backing off
+          if (response.ok) return await parse(response);
+          lastError = new Error(`HTTP ${response.status} from ${this.name} on ${path}`);
+          if (response.status === 429) {
+            const delay = parseRetryAfter(response.headers.get("retry-after")) || 15_000;
+            this.cooldowns.set(base, Date.now() + delay);
+          } else if (response.status >= 500) {
+            transient = true;
           }
-          if (!r.ok) {
-            lastErr = new Error(`HTTP ${r.status} from ${base}${path}`);
-            continue;
-          }
-          // Success — let the pace decay back toward zero.
-          this.paceUntil = 0;
-          return await parse(r);
-        } catch (e) {
-          if (e instanceof AbortError) throw e;
-          lastErr = e;
+          await response.body?.cancel();
+        } catch (error) {
+          lastError = error;
+          transient = true;
         }
       }
-
-      if (rateLimited) {
-        // Slow down and keep going — never give up on throttling.
-        rlAttempts++;
-        const backoff = retryAfterMs || Math.min(30_000, 1000 * 2 ** Math.min(rlAttempts, 5));
-        this.paceUntil = Date.now() + backoff;
-        console.warn(`[${this.name}] rate limited on ${path}; slowing down ${backoff}ms`);
-        await sleep(backoff);
-        continue;
-      }
-
-      // Non-rate-limit transient (5xx, network, timeout): bounded retry,
-      // then throw up to the loop guard.
-      transientAttempts++;
-      if (transientAttempts >= maxTransientAttempts) {
-        throw lastErr ?? new Error(`fetch failed: ${path}`);
-      }
-      await sleep(Math.min(5000, 500 * 2 ** transientAttempts));
+      if (!transient) break;
+      if (attempt === 0) await sleep(500);
     }
+    throw lastError;
   }
 
   async getTipHeight(): Promise<number> {
@@ -205,35 +162,47 @@ export class EsploraClient implements BitcoinDataSource {
   async getAllBlockTxs(hash: string, txCount: number, concurrency = 8): Promise<EsploraTx[]> {
     const offsets: number[] = [];
     for (let i = 0; i < txCount; i += 25) offsets.push(i);
-    const results: EsploraTx[][] = new Array(offsets.length);
+    // A public provider may throttle halfway through a large block. Retain only
+    // that block's completed pages so the next walk resumes at missing offsets.
+    if (this.partialBlock?.hash !== hash || this.partialBlock.txCount !== txCount) {
+      this.partialBlock = { hash, txCount, pages: new Array(offsets.length) };
+    }
+    const partial = this.partialBlock;
+    const results = partial.pages;
     let next = 0;
+    let stopped = false;
     const workers = Array.from({ length: Math.min(concurrency, offsets.length) }, async () => {
-      while (true) {
+      while (!stopped) {
         const idx = next++;
         if (idx >= offsets.length) return;
-        results[idx] = await this.getBlockTxs(hash, offsets[idx]!);
+        if (results[idx]) continue;
+        try {
+          const offset = offsets[idx]!;
+          const page = await this.getBlockTxs(hash, offset);
+          if (!Array.isArray(page) || page.length !== Math.min(25, txCount - offset)) throw new Error(`Incomplete transaction page at ${offset}`);
+          results[idx] = page;
+        } catch (error) {
+          stopped = true;
+          throw error;
+        }
       }
     });
-    await Promise.all(workers);
+    for (const result of await Promise.allSettled(workers)) {
+      if (result.status === "rejected") throw result.reason;
+    }
+    if (this.partialBlock === partial) this.partialBlock = undefined;
     const out: EsploraTx[] = [];
     for (const page of results) if (page) out.push(...page);
     return out;
   }
 }
 
-// Client errors that retrying can't fix — fall back to the next source at
-// once. 429 is deliberately excluded; it means "slow down", handled above.
-const TERMINAL_STATUSES = new Set([400, 401, 402, 403, 404]);
-
 function sleep(ms: number): Promise<void> {
   return new Promise((res) => setTimeout(res, ms));
 }
 
-// Retry-After is either delta-seconds or an HTTP date. We honor the
-// numeric (seconds) form — the only one mempool.space sends — and ignore
-// the date form, falling back to our own exponential backoff (returns 0).
 function parseRetryAfter(header: string | null): number {
   if (!header) return 0;
-  const secs = Number(header.trim());
-  return Number.isFinite(secs) && secs >= 0 ? Math.min(secs, 60) * 1000 : 0;
+  if (/^\d+$/.test(header.trim())) return Number(header) * 1000;
+  return Math.max(0, Date.parse(header) - Date.now()) || 0;
 }

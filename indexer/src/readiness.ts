@@ -10,7 +10,8 @@ export async function evaluateReadiness() {
   for(const flag of ['PARITY_INDEXING_ENABLED','EVM_INDEXING_ENABLED','REFERENCE_INDEXING_ENABLED','ACCEPTED_STATE_ENABLED','EVM_REQUIRE_CALL_TRACES']) check(flag,process.env[flag]==='true','Required for complete state indexing');
   check('Bitcoin historical start',cfg.network!=='mainnet'||cfg.startHeight<=948241,'Mainnet replay must include the earliest supported deployment');
   const targets:Record<string,number>={};
-  try {targets[`bitcoin:${cfg.network}`]=await buildSource(cfg).getTipHeight()-Math.max(3,cfg.confirmationDepth);}
+  const replayDepth = Math.max(3, Number(process.env.CONFIRMATION_DEPTH || 3), cfg.confirmationDepth);
+  try {targets[`bitcoin:${cfg.network}`]=await buildSource(cfg).getTipHeight()-replayDepth;}
   catch {check('Bitcoin tip',false,'Canonical tip unavailable');}
   for(const chain of [1,8453,4663]) {
     try {

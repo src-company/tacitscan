@@ -1,7 +1,8 @@
 import { runAcceptedState } from './accepted-state.js';
 import { runEvmIndexer } from './evm.js';
 import { runReferences } from './reference.js';
-import { runIndexer } from "./indexer.js";
+import { runAddressEnrichment } from "./address-enrichment.js";
+import { buildEsploraSource, loadConfig, runIndexer } from "./indexer.js";
 import { runResolver } from "./resolver.js";
 import { runValidator } from "./validator.js";
 import { runMintValidator } from "./mint-validator.js";
@@ -37,7 +38,8 @@ backfillCommitTxid().catch((e) => {
 // If the indexer crashes the process exits and Railway restarts us —
 // partial progress is checkpointed in DB. The auxiliary loops are caught
 // so a flaky external dep can't take down the indexer.
-const extensions: Promise<unknown>[] = [];
+const cfg = loadConfig();
+const extensions: Promise<unknown>[] = [runAddressEnrichment(cfg.network, buildEsploraSource(cfg))];
 if(process.env.ACCEPTED_STATE_ENABLED==='true') {
   if(process.env.PARITY_INDEXING_ENABLED!=='true'||process.env.REFERENCE_INDEXING_ENABLED!=='true'||!process.env.BTC_POOL_REFERENCE_URL||!process.env.TACIT_REFERENCE_URL) throw new Error('Accepted-state indexing requires protocol indexing and both private reference services');
   extensions.push(runAcceptedState());
