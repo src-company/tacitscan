@@ -47,8 +47,11 @@ test('published timings identify individual calls and preserve readiness failure
   assert.equal(operations.get('rpc.evm:8453.tip.eth_chainId')?.failed,true);
   assert.ok(!JSON.stringify(report.timings).includes('private-provider-key'));
   const targets = await sampleTargets();
-  targets.sampledAt -= 181_000;
-  const aged = await publishReadiness(180_000,targets);
+  targets.sampledAt -= 600_000;
+  const recent = await publishReadiness(600_000,targets);
+  assert.equal(recent.checks.find(c => c.name === 'verification targets').ready,true);
+  targets.sampledAt -= 301_000;
+  const aged = await publishReadiness(901_000,targets);
   assert.equal(aged.checks.find(c => c.name === 'verification targets').ready,false);
   assert.equal(aged.ready,false);
   failWrite = true;
