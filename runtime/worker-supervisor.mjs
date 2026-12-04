@@ -47,13 +47,6 @@ function launch(file, env = {}) {
       const n = Date.now() - startedAt >= 600000 ? 1 : (restarts.get(file) ?? 0) + 1;
       restarts.set(file, n);
       const delay = Math.min(300000, 10000 * 2 ** (n - 1));
-      if(file==='/app/state-service.mjs' && code===75) {
-        // Discard upstream caches immediately, then serve the committed KV
-        // while the fresh process waits before its next replay attempt.
-        console.error(`[worker] restarting state adapter; replay retries in ${delay / 1000}s (attempt ${n})`);
-        launch(file,{...env,STATE_REPLAY_RETRY_MS:String(delay)});
-        return;
-      }
       console.error(`[worker] starting ${file} again in ${delay / 1000}s (attempt ${n}); the indexer keeps running`);
       setTimeout(() => { if (!stopping) launch(file, env); }, delay);
       return;
@@ -80,6 +73,6 @@ process.env.TACIT_REFERENCE_URL = 'http://127.0.0.1:8787';
 process.env.BTC_POOL_REFERENCE_URL = 'http://127.0.0.1:8788';
 // The explorer inherits the worker's depth. Only the replay services need a floor of three.
 const replayDepth = String(Math.max(3, Number(process.env.CONFIRMATION_DEPTH || 3)));
-launch('/app/state-service.mjs', { CONFIRMATION_DEPTH: replayDepth, PORT: '8787', STATE_REPLAY_SUPERVISED: '1', BIND_HOST: '127.0.0.1' });
+launch('/app/state-service.mjs', { CONFIRMATION_DEPTH: replayDepth, PORT: '8787', BIND_HOST: '127.0.0.1' });
 launch('/app/pool-service.mjs', { CONFIRMATION_DEPTH: replayDepth, PORT: '8788', BIND_HOST: '127.0.0.1' });
 launch('/app/indexer/dist/rollout.js');

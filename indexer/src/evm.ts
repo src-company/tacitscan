@@ -116,7 +116,7 @@ export async function runEvmIndexer(chainId:number,url:string,stopAt?:number):Pr
       }
       const pool=contracts.find(c=>c.name==='ConfidentialPool');
       const amm=contracts.find(c=>c.name==='TacitPublicAmm')?.address;
-      const traces=pool&&process.env.EVM_REQUIRE_CALL_TRACES==='true'?await readBlockCallTraces(rpc,height+1,end,pool.address,amm,logs,previous,anchor.hash):new Map();
+      const traces=pool&&process.env.EVM_REQUIRE_CALL_TRACES==='true'?await readBlockCallTraces(rpc,height+1,end,pool.address,amm,logs):new Map();
       const settlements=pool?await readSettlements(rpc,pool.address,logs,amm,traces):new Map();
       if((await block(end)).hash!==anchor.hash || (previous && (await block(height)).hash!==previous)) throw new Error('chain changed during log scan');
       logs.sort((a,b)=>num(a.blockNumber)-num(b.blockNumber)||num(a.logIndex)-num(b.logIndex));

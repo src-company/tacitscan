@@ -105,7 +105,7 @@ export async function readSettlements(rpc:ReturnType<typeof makeRpc>,pool:string
 
 // Full-block traces discover successful public-AMM calls even when neither leg
 // emits a watched-token log. Log-only discovery cannot establish full parity.
-export async function readBlockCallTraces(rpc:ReturnType<typeof makeRpc>,from:number,to:number,pool:string,amm:string|undefined,logs:EvmLog[],previousHash:string,endHash:string) {
+export async function readBlockCallTraces(rpc:ReturnType<typeof makeRpc>,from:number,to:number,pool:string,amm:string|undefined,logs:EvmLog[]) {
   const found=new Map<string,TracedTransaction>();
   const watched=new Set(logs.map(l=>l.transactionHash as string));
   function relevant(call:Trace,depth=0):boolean {
@@ -114,14 +114,9 @@ export async function readBlockCallTraces(rpc:ReturnType<typeof makeRpc>,from:nu
     if(call.type==='CALL'&&(call.to?.toLowerCase()===pool||call.to?.toLowerCase()===amm)) return true;
     return (call.calls??[]).some(c=>relevant(c,depth+1));
   }
-  let parent=previousHash;
   for(let height=from;height<=to;height++) {
     const tag=toHex(height);
-    const block=await rpc<{hash:string;parentHash:string;transactions:string[]}>('eth_getBlockByNumber',[tag,false]);
-    // The next canonical header authenticates this header after its trace.
-    // The caller rechecks the end anchor before committing the entire window.
-    if(block.parentHash!==parent || (height===to && block.hash!==endHash)) throw new Error('Block changed during trace discovery');
-    parent=block.hash;
+    const block=await rpc<{hash:string;transactions:string[]}>('eth_getBlockByNumber',[tag,false]);
     const traces=await rpc<{txHash?:string;result?:Trace;error?:string}[]>('debug_traceBlockByNumber',[tag,{tracer:'callTracer',timeout:'15s'}]);
     if(!Array.isArray(traces)||traces.length!==block.transactions.length) throw new Error('Incomplete block trace');
     for(let i=0;i<traces.length;i++) {
@@ -129,6 +124,7 @@ export async function readBlockCallTraces(rpc:ReturnType<typeof makeRpc>,from:nu
       if(item.error||!item.result||!['CALL','CREATE','CREATE2'].includes(item.result.type??'')||(item.txHash&&item.txHash!==txid)) throw new Error('Invalid block trace');
       if(watched.has(txid)||relevant(item.result)) found.set(txid,{trace:item.result,blockHash:block.hash,blockHeight:height});
     }
+    if((await rpc<{hash:string}>('eth_getBlockByNumber',[tag,false])).hash!==block.hash) throw new Error('Block changed during trace discovery');
   }
   return found;
 }

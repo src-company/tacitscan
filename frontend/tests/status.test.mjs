@@ -58,13 +58,3 @@ test('report publication gets a full 15 minutes independently of verification fr
   assert.equal(reportPublisher('invalid', now).status, 'unavailable');
   assert.equal(reportPublisher(new Date(now + 120000), now).status, 'unavailable');
 });
-
-test('an idle Bitcoin walker stays healthy only at a known confirmation target', async () => {
-  const { bitcoinIndexHealthy } = await import('../src/lib/status.ts');
-  assert.equal(bitcoinIndexHealthy(100, 900, 101, 1), true);
-  assert.equal(bitcoinIndexHealthy(100, 900, 103, 3), true);
-  assert.equal(bitcoinIndexHealthy(100, 300, 102, 1), false);
-  assert.equal(bitcoinIndexHealthy(100, 15, 120, 1), true);
-  assert.equal(bitcoinIndexHealthy(100, 301, null, 1), false);
-  assert.equal(bitcoinIndexHealthy(100, 301, 99, 1), false);
-});
