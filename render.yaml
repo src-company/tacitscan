@@ -78,8 +78,13 @@ services:
         value: "948241"
       - key: CONFIRMATION_DEPTH
         value: "1"
+      # Bitcoin is read from our own node first, in Esplora's REST format (Core's RPC is not open to the internet). A
+      # Blueprint sync writes these values over the dashboard's, so the node must be named here. No key goes in this URL:
+      # runtime/node-key.mjs sends it as a header, from ESPLORA_KEY or from the address RPC_ETH holds for the same node.
+      - key: BITCOIN_RPC_URL
+        value: none
       - key: ESPLORA_URL
-        value: https://mempool.space/api
+        value: https://node.tacit.finance/btc/api
       - key: ESPLORA_FALLBACK_URL
         value: https://blockstream.info/api
       - key: AUTO_PROTOCOL_REPLAY

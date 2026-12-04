@@ -67,7 +67,10 @@ globalThis.fetch=async(input,init)=>{
   }
   return response;
 };
-const env=buildEnv(scoped,{extra:{MAINNET_API:api,SIGNET_API:api,DEBUG_TOKEN:token,CRON_NETWORKS:network,SCAN_BLOCKS_MAINNET:'1',SCAN_BLOCKS_SIGNET:'1',ALLOWED_ORIGINS:'*'}});
+// The upstream worker allows each caller 200 hints a day. Only this replay's own calls reach that route here (the server
+// below answers GET only) and they carry no address, so they shared one allowance: spent soon after each midnight UTC, it
+// then failed every step until the next one.
+const env=buildEnv(scoped,{extra:{MAINNET_API:api,SIGNET_API:api,DEBUG_TOKEN:token,CRON_NETWORKS:network,SCAN_BLOCKS_MAINNET:'1',SCAN_BLOCKS_SIGNET:'1',ALLOWED_ORIGINS:'*',HINT_LIMIT:'1000000000'}});
 const ctxFactory=createCtxFactory();
 const ethereumRpc=process.env.ETHEREUM_RPC_URL;
 if(!ethereumRpc) throw new Error('ETHEREUM_RPC_URL is required for canonical cross-out replay');
