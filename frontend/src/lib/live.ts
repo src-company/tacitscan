@@ -3,6 +3,8 @@
 // own replay keeps running beside it and is listed under "Source details".
 import { cached } from "./cache";
 import { nodeTipHeight } from "./amm-view";
+import { sql } from "drizzle-orm";
+import { db } from "../db";
 
 const API = () => (process.env.TACIT_API_URL || "https://api.tacit.finance").replace(/\/$/, "");
 
@@ -149,4 +151,28 @@ export function duration(sec: number): string {
 export function tacNumber(s: string, digits = 0): string {
   const n = Number(s);
   return Number.isFinite(n) ? n.toLocaleString("en-US", { maximumFractionDigits: digits }) : s;
+}
+
+// Ethereum-side names and unit decimals, from the AssetRegistered events the explorer's EVM indexer stores. Pool
+// reserves are in Tacit units: the token's decimals less the digits of its unitScale (native ETH: 18 - 10 = 8).
+export interface EvmAsset { symbol: string; unitDecimals: number }
+export function evmAssets(ids: string[]): Promise<Record<string, EvmAsset>> {
+  const want = [...new Set(ids.map(strip0x).filter((x) => /^[0-9a-f]{64}$/.test(x)))].sort();
+  if (!want.length) return Promise.resolve({});
+  return cached(`evm-assets:${want.join(",")}`, 600_000, async () => {
+    const rows = await db.execute<{ id: string; symbol: string | null; decimals: number | null; unit_scale: string | null }>(sql`
+      SELECT DISTINCT ON (id) lower(regexp_replace(asset_id, '^0x', '')) AS id, symbol, decimals, unit_scale
+      FROM protocol_assets
+      WHERE chain_id = 1 AND lower(regexp_replace(asset_id, '^0x', '')) IN (${sql.join(want.map((w) => sql`${w}`), sql`, `)})
+      ORDER BY id, block_height DESC`);
+    const out: Record<string, EvmAsset> = {};
+    for (const r of rows) {
+      const scale = r.unit_scale ?? "1";
+      if (r.decimals == null || !/^10*$/.test(scale)) continue;
+      const unitDecimals = r.decimals - (scale.length - 1);
+      if (unitDecimals < 0) continue;
+      out[r.id] = { symbol: r.symbol ?? "", unitDecimals };
+    }
+    return out;
+  }).catch(() => ({}));
 }
