@@ -1363,7 +1363,7 @@ main table:not(.list) th, main table:not(.list) td { padding: 9px 12px; border-b
 .pool-top .amm-pair > * { box-shadow: 0 0 0 2px var(--bg); border-radius: 50%; }
 .pool-name { font-family: var(--sans); font-weight: 600; font-size: 16px; }
 .pool-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; margin: 0 0 12px; }
-.pool-stats dt { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.5px; text-transform: uppercase; color: var(--text-muted); }
+.pool-stats dt { font-size: 12px; color: var(--text-muted); }
 .pool-stats dd { margin: 2px 0 0; font-family: var(--mono); font-size: 14px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .pool-id { border-top: 1px solid var(--border); padding-top: 8px; }
 .badge { display: inline-block; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--bg-muted); color: var(--text-muted); }
@@ -1388,3 +1388,9 @@ main table:not(.list) th, main table:not(.list) td { padding: 9px 12px; border-b
 .airdrop-banner-sub { color: var(--accent); }
 .airdrop-banner-dismiss { color: var(--bg); }
 .airdrop-banner-dismiss:hover { background: rgba(127, 127, 127, 0.2); }
+/* main is a flex item: without this, a wide child (the block strip) widens the whole page on phones */
+main { min-width: 0; width: 100%; }
+.airdrop-banner { background: #1a1a1a; color: #ede5cf; }
+.airdrop-banner-dismiss { color: #ede5cf; }
+@media (prefers-color-scheme: dark) { .airdrop-banner { background: var(--bg); border-bottom: 1px solid var(--border); } }
+.conf-mempool, .conf-badge { white-space: nowrap; }

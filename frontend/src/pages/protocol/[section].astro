@@ -41,7 +41,7 @@ function pageUrl(n:number) {const u=new URL(Astro.url);u.searchParams.set('page'
   </div>
   <ProtocolNav current={section} />
   {(section==='pools'||section==='farms')&&<LiveState section={section} network={bitcoinNetwork} />}
-  {activity.error&&<p class="notice" role="status">{live?'The explorer\'s own verified replay is still catching up, so the indexed history below may be incomplete. ':''}{activity.error.replace(' Existing Bitcoin pages remain available.','')} <a href="/status">Status →</a></p>}
+  {activity.error&&<p class="notice" role="status">{live?'The cards above are live. The indexed history below waits on the explorer\'s own verified replay, which is still catching up.':activity.error.replace(' Existing Bitcoin pages remain available.','')} <a href="/status">Status →</a></p>}
   {snapshots.length>0&&<details class="fold"><summary>Source details <span class="muted">· {snapshots.length} reference snapshot{snapshots.length===1?'':'s'}</span></summary>
   {snapshots.map(s=><section class="snapshot"><h3>{chainName(s.source.split(':')[1]??s.source)} · {s.resource}</h3><p class="muted small">{s.body.provenance??'reference'} · fetched {new Date(s.fetched_at).toISOString().replace('T',' ').slice(0,19)} UTC{s.error?' · refresh failed':''}</p>
     {Array.isArray(s.body.pools??s.body.farms)?(s.body.pools??s.body.farms).map((item:PublicRecord)=><details><summary>{String(item.pool_id??item.farm_id??'Record')} · {String(item.validation??'reference state')}</summary><PublicFields value={item}/></details>):<PublicFields value={s.body}/>}</section>)}
@@ -75,9 +75,9 @@ function pageUrl(n:number) {const u=new URL(Astro.url);u.searchParams.set('page'
     <input name="q" value={q} placeholder="Transaction, asset, pool or claim ID" aria-label="Search public activity" maxlength="128"/><button class="btn">Filter</button>
   </form>
   <p class="muted small">Bitcoin records are decoded observations unless validation evidence is shown. EVM rows are emitted contract events. Each chain is ordered by its own block height.</p>
-  <div class="card"><table class="list"><thead><tr><th>Chain</th><th>Transaction</th><th>Operation</th><th>Block</th><th>Status</th></tr></thead><tbody>
+  {activity.data.length>0&&<div class="card"><table class="list"><thead><tr><th>Chain</th><th>Transaction</th><th>Operation</th><th>Block</th><th>Status</th></tr></thead><tbody>
     {activity.data.map(r=><tr><td>{chainName(r.chain)}</td><td><a class="mono" href={`/protocol/tx/${r.chain}/${r.txid}`}>{shortHex(r.txid)}</a><small> #{r.ordinal}</small></td><td>{r.name}</td><td>{r.height??'Mempool'}</td><td>{r.decode_status==='malformed'?'Malformed':r.validation} · {r.status}</td></tr>)}
-  </tbody></table></div>
+  </tbody></table></div>}
   {!activity.data.length&&<p class="empty">{activity.error?'Indexed history appears here once the replay is ready.':'No indexed records match this view.'}</p>}
   <p class="pager-row">{page>0&&<a href={pageUrl(page-1)}>← Previous </a>}{[activity,canonical,effects,bridges,notes,nullifiers,poolNotes,poolExits,poolNullifiers,bonds,lpAssets,collateral,calls,mintProgress].some(r=>r.data.length===100)&&<a href={pageUrl(page+1)}>Next →</a>}</p>
 </Layout>

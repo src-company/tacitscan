@@ -14,12 +14,25 @@ const ids = [
   ...(farm.data?.pools ?? []).flatMap((p) => [p.assetA, p.assetB]),
 ];
 const tokens = await ammTokens(ids);
-const pairNames = (p: { pair?: string }, i: 0 | 1) => p.pair?.split("/")[i]?.trim();
-const tick = (id: string, fallback?: string) => tokens[id]?.ticker ?? fallback ?? shortHex(id, 4, 0);
+const tick = (id: string) => tokens[id]?.ticker ?? shortHex(id, 4, 0);
+// An Ethereum pool names its tokens in its pair label ("TAC/cETH"), whose order need not be the reserves' order, and an
+// asset can carry another name there than on Bitcoin (tETH is cETH). Each reserve takes the label name that matches its
+// Bitcoin ticker exactly, else the one that matches after the first letter, else the one left over.
+function farmNames(p: { pair: string; assetA: string; assetB: string }): [string, string] {
+  const names = p.pair.split("/").map((x) => x.trim()).filter(Boolean);
+  if (names.length !== 2) return [tick(p.assetA), tick(p.assetB)];
+  const score = (id: string, name: string) => {
+    const t = tokens[id]?.ticker?.toLowerCase();
+    return !t ? 0 : t === name.toLowerCase() ? 3 : t.slice(1) === name.toLowerCase().slice(1) ? 2 : 0;
+  };
+  const straight = score(p.assetA, names[0]!) + score(p.assetB, names[1]!);
+  const crossed = score(p.assetA, names[1]!) + score(p.assetB, names[0]!);
+  return crossed > straight ? [names[1]!, names[0]!] : [names[0]!, names[1]!];
+}
 // Round to a readable precision without inventing digits.
 function amount(units: bigint, id: string): string {
   const d = tokens[id]?.decimals;
-  if (d == null) return units.toLocaleString("en-US");
+  if (d == null) return `${units.toLocaleString("en-US")} units`;
   const [head = "0", tail = ""] = formatAmount(units, d).split(".");
   const h = Number(head).toLocaleString("en-US");
   const keep = head === "0" ? 6 : head.length > 3 ? 0 : 4;
@@ -77,7 +90,7 @@ const runwayTone = (s: number) => (s < 3 * 86400 ? "bad" : s < 7 * 86400 ? "warn
       </div>
     )}
     <div class="pool-grid">
-      {farm.data.pools.map((p) => (
+      {farm.data.pools.map((p) => { const [nameA, nameB] = farmNames(p); return (
         <article class={`pool-card${p.idle ? " idle" : ""}`}>
           <div class="pool-top">
             <span class="amm-pair">
@@ -85,21 +98,21 @@ const runwayTone = (s: number) => (s < 3 * 86400 ? "bad" : s < 7 * 86400 ? "warn
               <TokenLogo token={tokens[p.assetB]} assetId={p.assetB} size={30} />
             </span>
             <div>
-              <div class="pool-name">{p.pair || `${tick(p.assetA)} / ${tick(p.assetB)}`}</div>
+              <div class="pool-name">{nameA} / {nameB}</div>
               <div class="muted small">fee {(p.feeBps / 100).toFixed(2)}%{p.lockSeconds ? ` · ${duration(p.lockSeconds)} lock` : ""}</div>
             </div>
           </div>
           <dl class="pool-stats">
-            <div><dt>{tick(p.assetA, pairNames(p, 0))} reserve</dt><dd>{amount(p.reserveA, p.assetA)}</dd></div>
-            <div><dt>{tick(p.assetB, pairNames(p, 1))} reserve</dt><dd>{amount(p.reserveB, p.assetB)}</dd></div>
+            <div><dt>{nameA} reserve</dt><dd>{amount(p.reserveA, p.assetA)}</dd></div>
+            <div><dt>{nameB} reserve</dt><dd>{amount(p.reserveB, p.assetB)}</dd></div>
             {section === "farms"
-              ? <div><dt>Rewards</dt><dd>{tacNumber(p.tacPerDay)} TAC/day <span class="muted">({p.sharePct}%)</span></dd></div>
+              ? <div><dt>Rewards</dt><dd>{tacNumber(p.tacPerDay)} TAC/day{Number(p.sharePct) > 0 && <span class="muted"> ({p.sharePct}%)</span>}</dd></div>
               : <div><dt>Swaps, 24h</dt><dd>{p.swapsDay ?? "—"}</dd></div>}
             <div><dt>Last move</dt><dd>{relativeTime(p.lastMoveAt)}</dd></div>
           </dl>
           <div class="pool-id mono muted small">{shortHex(p.poolId, 10, 8)}</div>
         </article>
-      ))}
+      ); })}
     </div>
     {section === "farms" && farm.data.health && (
       <details class="fold">
