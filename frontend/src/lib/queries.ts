@@ -29,7 +29,31 @@ export async function getRecentEnvelopes(limit = 25) {
     query('mempool').orderBy(desc(schema.envelopes.firstSeenAt)).limit(limit),
     query('confirmed').orderBy(desc(schema.envelopes.blockHeight), desc(schema.envelopes.txIndex)).limit(limit),
   ]);
-  return [...mempool, ...confirmed].slice(0, limit);
+  return [...(await stillInMempool(mempool)), ...confirmed].slice(0, limit);
+}
+
+// A mempool row the indexer saw hours ago may since have been dropped or replaced: the indexer never hears of that,
+// so the row would read "pending" for ever. Rows older than an hour are checked against Tacit's own Bitcoin node and
+// left out when the node no longer has the transaction. When the node cannot be asked, the row stays.
+const NODE_API = () => (process.env.TACIT_NODE_API || "https://tacit-node-gw.onrender.com/btc/api").replace(/\/$/, "");
+const STALE_MEMPOOL_MS = 60 * 60_000;
+async function nodeKnows(txid: string): Promise<boolean> {
+  try {
+    return await cached(`node-has:${txid}`, 120_000, async () => {
+      const r = await fetch(`${NODE_API()}/tx/${txid}/status`, { signal: AbortSignal.timeout(2500), headers: { "user-agent": "tacitscan-frontend/0.1" } });
+      if (r.status === 404 || r.status === 400) return false;
+      if (!r.ok) throw new Error(`node ${r.status}`);
+      return true;
+    });
+  } catch {
+    return true;
+  }
+}
+async function stillInMempool<T extends { txid: string; firstSeenAt: Date | null }>(rows: T[]): Promise<T[]> {
+  const now = Date.now();
+  const keep = await Promise.all(rows.map((r) =>
+    r.firstSeenAt && now - new Date(r.firstSeenAt).getTime() > STALE_MEMPOOL_MS ? nodeKnows(r.txid) : Promise.resolve(true)));
+  return rows.filter((_, i) => keep[i]);
 }
 
 export async function getAssetsDirectory(opts: { limit?: number; offset?: number; q?: string } = {}) {

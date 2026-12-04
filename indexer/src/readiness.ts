@@ -66,7 +66,7 @@ export async function evaluateReadiness(timings: Timing[] = []) {
     check(`${source} replay`,canonicalCursor&&Number(cursor[0]?.height??-1)>=target&&target>=start&&Number(rows[0]?.covered??-1)>=target&&!cursor[0]?.error,`${start}..${target}; continuous reviewed coverage through ${rows[0]?.covered??'missing/gapped'}; cursor ${canonicalCursor?'canonical':'unmatched'}${cursor[0]?.error?'; '+cursor[0].error:''}`);
   }
   for(const [source,resource] of [[`tacit:${cfg.network}`,'accepted-state'],[`btc-pool:${cfg.network}`,'accepted-records'],...([1,8453,4663].map(c=>[`evm:${c}`,'state']))]) {
-    const rows=await query<{body:Record<string,any>;error:string|null;fresh:boolean}>(`snapshot.${source}.${resource}`, sql`SELECT body,error,fetched_at>now()-interval '3 minutes' AS fresh FROM protocol_snapshots WHERE source=${source!} AND resource=${resource!}`);
+    const rows=await query<{body:Record<string,any>;error:string|null;fresh:boolean}>(`snapshot.${source}.${resource}`, sql`SELECT body,error,fetched_at>now()-interval '15 minutes' AS fresh FROM protocol_snapshots WHERE source=${source!} AND resource=${resource!}`);
     const s=rows[0],evm=source!.startsWith('evm:');
     const target=targets[evm?source!:`bitcoin:${cfg.network}`];
     let canonical=false;
@@ -86,7 +86,7 @@ export async function evaluateReadiness(timings: Timing[] = []) {
     if(evm&&s) check(`${source} trees`,s.body.trees?.every((t:any)=>t.matches)===true,'Public event leaves must reconcile to on-chain roots/counts');
   }
   for(const resource of ['reflection','farm-program','farm-health']) {
-    const rows=await query<{fresh:boolean;error:string|null}>(`reference.${resource}`, sql`SELECT (fetched_at>now()-interval '3 minutes' AND coalesce(body->>'stale','false')<>'true') AS fresh,error FROM protocol_snapshots WHERE source=${resource==='reflection'?'evm:1':'tacit:'+cfg.network} AND resource=${resource}`);
+    const rows=await query<{fresh:boolean;error:string|null}>(`reference.${resource}`, sql`SELECT (fetched_at>now()-interval '15 minutes' AND coalesce(body->>'stale','false')<>'true') AS fresh,error FROM protocol_snapshots WHERE source=${resource==='reflection'?'evm:1':'tacit:'+cfg.network} AND resource=${resource}`);
     check(resource,!!rows[0]?.fresh&&!rows[0]?.error,rows[0]?.error??(rows[0]?.fresh?'Recent reference state':'Reference state unavailable or stale'));
   }
   const counts=await query<{pending:string;unavailable:string;unsupported:string;evm_unknown:string;settlements:string}>('unresolvedCounts', sql`SELECT

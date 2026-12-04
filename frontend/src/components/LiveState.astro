@@ -1,0 +1,127 @@
+---
+// Live pools and farms from Tacit's own indexer: what the dapp shows, labelled with source and age.
+import TokenLogo from "./TokenLogo.astro";
+import { ammTokens } from "../lib/amm-view";
+import { formatAmount, relativeTime, shortHex } from "../lib/format";
+import { liveBitcoinPools, liveFarm, duration, tacNumber } from "../lib/live";
+
+interface Props { section: "pools" | "farms"; network: string }
+const { section, network } = Astro.props;
+
+const [btc, farm] = await Promise.all([liveBitcoinPools(network), liveFarm(network)]);
+const ids = [
+  ...(btc.data ?? []).flatMap((p) => [p.assetA, p.assetB]),
+  ...(farm.data?.pools ?? []).flatMap((p) => [p.assetA, p.assetB]),
+];
+const tokens = await ammTokens(ids);
+const tick = (id: string) => tokens[id]?.ticker ?? shortHex(id, 4, 0);
+// An Ethereum pool names its tokens in its pair label ("TAC/cETH"), whose order need not be the reserves' order, and an
+// asset can carry another name there than on Bitcoin (tETH is cETH). Each reserve takes the label name that matches its
+// Bitcoin ticker exactly, else the one that matches after the first letter, else the one left over.
+function farmNames(p: { pair: string; assetA: string; assetB: string }): [string, string] {
+  const names = p.pair.split("/").map((x) => x.trim()).filter(Boolean);
+  if (names.length !== 2) return [tick(p.assetA), tick(p.assetB)];
+  const score = (id: string, name: string) => {
+    const t = tokens[id]?.ticker?.toLowerCase();
+    return !t ? 0 : t === name.toLowerCase() ? 3 : t.slice(1) === name.toLowerCase().slice(1) ? 2 : 0;
+  };
+  const straight = score(p.assetA, names[0]!) + score(p.assetB, names[1]!);
+  const crossed = score(p.assetA, names[1]!) + score(p.assetB, names[0]!);
+  return crossed > straight ? [names[1]!, names[0]!] : [names[0]!, names[1]!];
+}
+// Round to a readable precision without inventing digits.
+function amount(units: bigint, id: string): string {
+  const d = tokens[id]?.decimals;
+  if (d == null) return `${units.toLocaleString("en-US")} units`;
+  const [head = "0", tail = ""] = formatAmount(units, d).split(".");
+  const h = Number(head).toLocaleString("en-US");
+  const keep = head === "0" ? 6 : head.length > 3 ? 0 : 4;
+  return keep && tail ? `${h}.${tail.slice(0, keep).replace(/0+$/, "") || "0"}`.replace(/\.$/, "") : h;
+}
+const runwayTone = (s: number) => (s < 3 * 86400 ? "bad" : s < 7 * 86400 ? "warn" : "ok");
+---
+
+{section === "pools" && (
+  <section class="live">
+    <header class="live-head">
+      <h2 class="live-title">Bitcoin pools</h2>
+      <span class="live-src"><span class="dot ok"></span>Tacit indexer · {relativeTime(btc.fetchedAt)}</span>
+    </header>
+    {btc.error && <p class="notice warn">Live pool state is unavailable right now ({btc.error}).</p>}
+    {btc.data && btc.data.length === 0 && <p class="muted">No Bitcoin pools yet.</p>}
+    <div class="pool-grid">
+      {(btc.data ?? []).map((p) => (
+        <article class="pool-card">
+          <div class="pool-top">
+            <span class="amm-pair">
+              <TokenLogo token={tokens[p.assetA]} assetId={p.assetA} size={30} />
+              <TokenLogo token={tokens[p.assetB]} assetId={p.assetB} size={30} />
+            </span>
+            <div>
+              <div class="pool-name">{tick(p.assetA)} / {tick(p.assetB)}</div>
+              <div class="muted small">fee {(p.feeBps / 100).toFixed(2)}% · <span class={`badge ${p.validation === "verified" ? "ok" : "warn"}`}>{p.validation}</span></div>
+            </div>
+          </div>
+          <dl class="pool-stats">
+            <div><dt>{tick(p.assetA)} reserve</dt><dd>{amount(p.reserveA, p.assetA)}</dd></div>
+            <div><dt>{tick(p.assetB)} reserve</dt><dd>{amount(p.reserveB, p.assetB)}</dd></div>
+            <div><dt>Last swap</dt><dd>{p.lastSwapTxid ? <a href={`/tx/${p.lastSwapTxid}`}>{relativeTime(p.lastSwapAt)}</a> : "—"}</dd></div>
+            <div><dt>Opened</dt><dd>{p.initTxid ? <a href={`/tx/${p.initTxid}`}>block {p.initHeight?.toLocaleString("en-US")}</a> : "—"}</dd></div>
+          </dl>
+          <div class="pool-id mono muted small">{shortHex(p.poolId, 10, 8)}</div>
+        </article>
+      ))}
+    </div>
+  </section>
+)}
+
+{farm.data && (
+  <section class="live">
+    <header class="live-head">
+      <h2 class="live-title">{section === "farms" ? "Farms" : "Ethereum pools"}</h2>
+      <span class="live-src"><span class={`dot ${farm.data.health?.status === "ok" ? "ok" : "warn"}`}></span>Tacit indexer · Ethereum · {relativeTime(farm.fetchedAt)}</span>
+    </header>
+    {section === "farms" && (
+      <div class="farm-summary">
+        <div><span class="label">Emission</span><span class="value">{tacNumber(farm.data.tacPerDay)} TAC/day</span></div>
+        <div><span class="label">Epoch ends</span><span class="value">{farm.data.active ? `in ${duration(farm.data.remainingSeconds)}` : "ended"}</span></div>
+        <div><span class="label">Funded runway</span><span class={`value tone-${runwayTone(farm.data.runwaySeconds)}`}>{duration(farm.data.runwaySeconds)}</span></div>
+        <div><span class="label">Treasury</span><span class="value">{tacNumber(farm.data.treasuryTac)} TAC</span></div>
+      </div>
+    )}
+    <div class="pool-grid">
+      {farm.data.pools.map((p) => { const [nameA, nameB] = farmNames(p); return (
+        <article class={`pool-card${p.idle ? " idle" : ""}`}>
+          <div class="pool-top">
+            <span class="amm-pair">
+              <TokenLogo token={tokens[p.assetA]} assetId={p.assetA} size={30} />
+              <TokenLogo token={tokens[p.assetB]} assetId={p.assetB} size={30} />
+            </span>
+            <div>
+              <div class="pool-name">{nameA} / {nameB}</div>
+              <div class="muted small">fee {(p.feeBps / 100).toFixed(2)}%{p.lockSeconds ? ` · ${duration(p.lockSeconds)} lock` : ""}</div>
+            </div>
+          </div>
+          <dl class="pool-stats">
+            <div><dt>{nameA} reserve</dt><dd>{amount(p.reserveA, p.assetA)}</dd></div>
+            <div><dt>{nameB} reserve</dt><dd>{amount(p.reserveB, p.assetB)}</dd></div>
+            {section === "farms"
+              ? <div><dt>Rewards</dt><dd>{tacNumber(p.tacPerDay)} TAC/day{Number(p.sharePct) > 0 && <span class="muted"> ({p.sharePct}%)</span>}</dd></div>
+              : <div><dt>Swaps, 24h</dt><dd>{p.swapsDay ?? "—"}</dd></div>}
+            <div><dt>Last move</dt><dd>{relativeTime(p.lastMoveAt)}</dd></div>
+          </dl>
+          <div class="pool-id mono muted small">{shortHex(p.poolId, 10, 8)}</div>
+        </article>
+      ); })}
+    </div>
+    {section === "farms" && farm.data.health && (
+      <details class="fold">
+        <summary>Farm health · {farm.data.health.checks.filter((c) => c.status !== "ok").length === 0 ? "all checks pass" : `${farm.data.health.checks.filter((c) => c.status !== "ok").length} need attention`}</summary>
+        <ul class="checks">
+          {farm.data.health.checks.map((c) => <li><span class={`dot ${c.status === "ok" ? "ok" : "warn"}`}></span><strong>{c.name}</strong> <span class="muted">{c.detail}</span></li>)}
+        </ul>
+      </details>
+    )}
+  </section>
+)}
+{!farm.data && farm.error && section === "farms" && <p class="notice warn">Live farm state is unavailable right now ({farm.error}).</p>}
