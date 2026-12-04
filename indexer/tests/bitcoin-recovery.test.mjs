@@ -1,7 +1,9 @@
 // node --import tsx --test --test-concurrency=1 tests/bitcoin-recovery.test.mjs
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config.ts';
 import { bitcoinTipProviders, readWalkerTip } from '../src/bitcoin-providers.ts';
 import { EsploraClient } from '../src/esplora.ts';
@@ -9,16 +11,24 @@ import { poolEsploraOptions } from '../../runtime/pool-esplora.mjs';
 
 test('Render gives the explorer a one-block lag and canonical replay at least three', t => {
   const yaml = readFileSync(new URL('../../render.yaml', import.meta.url), 'utf8');
-  const depth = key => yaml.match(new RegExp(`key: ${key}\\s+value: "(\\d+)"`))[1];
-  const replay = depth('CONFIRMATION_DEPTH');
-  assert.ok(Number(replay) >= 3);
+  const renderDepth = yaml.match(/key: CONFIRMATION_DEPTH\s+value: "(\d+)"/)?.[1];
+  assert.equal(renderDepth, '1');
+  const probe = fileURLToPath(new URL('./fixtures/supervisor-depths.mjs', import.meta.url));
   const original = { ...process.env };
   t.after(() => { process.env = original; });
-  process.env.CONFIRMATION_DEPTH = replay;
-  process.env.WALKER_CONFIRMATION_DEPTH = depth('WALKER_CONFIRMATION_DEPTH');
-  assert.equal(loadConfig().confirmationDepth, 1);
-  delete process.env.WALKER_CONFIRMATION_DEPTH;
-  assert.equal(loadConfig().confirmationDepth, Number(replay));
+  for (const [workerDepth, replayDepth] of [[renderDepth, '3'], ['3', '3'], ['6', '6']]) {
+    const stdout = execFileSync(process.execPath, [probe], { encoding: 'utf8', env: {
+      DATABASE_URL: 'fixture', BTC_POOL_CHECKPOINT: 'fixture',
+      RPC_ETH: 'fixture', RPC_BASE: 'fixture', RPC_ROBINHOOD: 'fixture',
+      CONFIRMATION_DEPTH: workerDepth,
+    } });
+    const children = JSON.parse(stdout.trimEnd().split('\n').at(-1));
+    assert.equal(children['/app/state-service.mjs'], replayDepth);
+    assert.equal(children['/app/pool-service.mjs'], replayDepth);
+    assert.equal(children['/app/indexer/dist/rollout.js'], workerDepth);
+    process.env.CONFIRMATION_DEPTH = children['/app/indexer/dist/rollout.js'];
+    assert.equal(loadConfig().confirmationDepth, Number(workerDepth));
+  }
 });
 
 test('a stale or unavailable RPC cannot hide a later eligible Esplora tip', async t => {

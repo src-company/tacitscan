@@ -43,7 +43,7 @@ export function loadConfig(): Config {
   // rare on Bitcoin (≥2 ~once/year, ≥3 effectively never since 2013)
   // and the walk-back code handles them — paying 3-block lag for an
   // event that happens once a year isn't worth it for an explorer.
-  const confirmationDepth = Number(process.env.WALKER_CONFIRMATION_DEPTH ?? process.env.CONFIRMATION_DEPTH ?? 1);
+  const confirmationDepth = Number(process.env.CONFIRMATION_DEPTH ?? 1);
   const tipPollSec = Number(process.env.TIP_POLL_INTERVAL ?? 30);
   const backfillBatch = Number(process.env.BACKFILL_BATCH_SIZE ?? 10);
   // Walk-back hard cap. Deeper than this and we bail rather than silently
