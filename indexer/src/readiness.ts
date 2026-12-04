@@ -19,29 +19,40 @@ async function timed<T>(timings: Timing[], operation: string, run: () => Promise
   }
 }
 
-export async function evaluateReadiness(timings: Timing[] = []) {
+function evmRpc(timings: Timing[], chain: string | number, purpose: string) {
+  const rpc = makeRpc(process.env[`EVM_RPC_URL_${chain}`] ?? '');
+  return <T>(method: string, params: unknown[] = []) =>
+    timed(timings, `rpc.evm:${chain}.${purpose}.${method}`, () => rpc<T>(method, params));
+}
+
+// A verification cycle has one set of finalized targets. Capture these before
+// refreshing the snapshots, including on chains which mine every few seconds.
+export async function sampleTargets(timings: Timing[] = []) {
+  const cfg=loadConfig(), sampledAt=Date.now();
+  const errors:{name:string;ready:boolean;detail:string}[]=[];
+  const targets:Record<string,number>={};
+  try {targets[`bitcoin:${cfg.network}`]=await timed(timings, 'rpc.bitcoin.tip', () => buildSource(cfg).getTipHeight())-Math.max(3,cfg.confirmationDepth);}
+  catch {errors.push({name:'Bitcoin tip',ready:false,detail:'Canonical tip unavailable'});}
+  for(const chain of [1,8453,4663]) {
+    try {
+      const rpc=evmRpc(timings, chain, 'tip');
+      if(Number(BigInt(await rpc<string>('eth_chainId')))!==chain) throw new Error('chain mismatch');
+      targets[`evm:${chain}`]=Number(BigInt(await rpc<string>('eth_blockNumber')))-12;
+    } catch {errors.push({name:`EVM ${chain} tip`,ready:false,detail:'Configured canonical RPC unavailable'});}
+  }
+  return {targets,errors,sampledAt,timings};
+}
+type TargetSample=Awaited<ReturnType<typeof sampleTargets>>;
+export async function evaluateReadiness(timings: Timing[] = [], sample?:TargetSample) {
+  const targetSample=sample??await sampleTargets(timings);
   const query = <T extends Record<string, unknown>>(name: string, statement: SQL) =>
     timed(timings, 'db.' + name, () => db.execute<T>(statement));
-  function evmRpc(chain: string | number, purpose: string) {
-    const rpc = makeRpc(process.env[`EVM_RPC_URL_${chain}`] ?? '');
-    return <T>(method: string, params: unknown[] = []) =>
-      timed(timings, `rpc.evm:${chain}.${purpose}.${method}`, () => rpc<T>(method, params));
-  }
-
   const cfg=loadConfig(),checks:{name:string;ready:boolean;detail:string}[]=[];
   const check=(name:string,ready:boolean,detail:string)=>checks.push({name,ready,detail});
   for(const flag of ['PARITY_INDEXING_ENABLED','EVM_INDEXING_ENABLED','REFERENCE_INDEXING_ENABLED','ACCEPTED_STATE_ENABLED','EVM_REQUIRE_CALL_TRACES']) check(flag,process.env[flag]==='true','Required for complete state indexing');
   check('Bitcoin historical start',cfg.network!=='mainnet'||cfg.startHeight<=948241,'Mainnet replay must include the earliest supported deployment');
-  const targets:Record<string,number>={};
-  try {targets[`bitcoin:${cfg.network}`]=await timed(timings, 'rpc.bitcoin.tip', () => buildSource(cfg).getTipHeight())-Math.max(3,cfg.confirmationDepth);}
-  catch {check('Bitcoin tip',false,'Canonical tip unavailable');}
-  for(const chain of [1,8453,4663]) {
-    try {
-      const rpc=evmRpc(chain, 'tip');
-      if(Number(BigInt(await rpc<string>('eth_chainId')))!==chain) throw new Error('chain mismatch');
-      targets[`evm:${chain}`]=Number(BigInt(await rpc<string>('eth_blockNumber')))-12;
-    } catch {check(`EVM ${chain} tip`,false,'Configured canonical RPC unavailable');}
-  }
+  const {targets}=targetSample;
+  checks.push(...targetSample.errors);
   for(const [source,target] of Object.entries(targets)) {
     const bitcoin=source.startsWith('bitcoin:');
     const start=bitcoin?cfg.startHeight:Math.min(...deployments.contracts.filter(c=>`evm:${c.chainId}`===source).map(c=>c.startBlock));
@@ -60,7 +71,7 @@ export async function evaluateReadiness(timings: Timing[] = []) {
       const height = Number(cursor[0].height);
       const hash = bitcoin
         ? await timed(timings, 'rpc.bitcoin.cursorHash', () => buildSource(cfg).getBlockHashByHeight(height))
-        : (await evmRpc(source.split(':')[1]!, 'cursor')<{hash:string}>('eth_getBlockByNumber',['0x'+height.toString(16),false])).hash;
+        : (await evmRpc(timings, source.split(':')[1]!, 'cursor')<{hash:string}>('eth_getBlockByNumber',['0x'+height.toString(16),false])).hash;
       canonicalCursor=hash===cursor[0].block_hash;
     } catch {canonicalCursor=false;}
     check(`${source} replay`,canonicalCursor&&Number(cursor[0]?.height??-1)>=target&&target>=start&&Number(rows[0]?.covered??-1)>=target&&!cursor[0]?.error,`${start}..${target}; continuous reviewed coverage through ${rows[0]?.covered??'missing/gapped'}; cursor ${canonicalCursor?'canonical':'unmatched'}${cursor[0]?.error?'; '+cursor[0].error:''}`);
@@ -73,9 +84,9 @@ export async function evaluateReadiness(timings: Timing[] = []) {
     if(s&&!evm) {
       const b=await query(`anchor.${source}.${resource}`, sql`SELECT 1 FROM blocks WHERE network=${cfg.network} AND height=${s.body.height??-1} AND block_hash=${s.body.hash??s.body.blockHash??''}`);canonical=b.length===1;
     } else if(s&&evm) {
-      try {const rpc=evmRpc(source!.split(':')[1]!, 'snapshot');const b=await rpc<{hash:string}>('eth_getBlockByNumber',['0x'+Number(s.body.height).toString(16),false]);canonical=b.hash===s.body.blockHash;} catch {canonical=false;}
+      try {const rpc=evmRpc(timings, source!.split(':')[1]!, 'snapshot');const b=await rpc<{hash:string}>('eth_getBlockByNumber',['0x'+Number(s.body.height).toString(16),false]);canonical=b.hash===s.body.blockHash;} catch {canonical=false;}
     }
-    if(s&&!evm) check(`${source} replay start`,Number(s.body.start??s.body.startHeight)<=cfg.startHeight,`Replay starts at ${s.body.start??s.body.startHeight??'unknown'}`);
+    if(s&&!evm&&s.body.height!=null) check(`${source} replay start`,Number(s.body.start??s.body.startHeight)<=cfg.startHeight,`Replay starts at ${s.body.start??s.body.startHeight??'unknown'}`);
     const current=!!s&&s.fresh&&!s.error&&canonical&&target!==undefined&&s.body.height>=target&&(evm||s.body.sourceRevision===PROTOCOL_REVISION);
     check(`${source} ${resource}`,current,s?.error??(!s?'No published state':`Checkpoint ${s.body.height}, target ${target??'unknown'}, ${s.fresh?'recent':'stale'}, ${canonical?'canonical':'unmatched anchor'}`));
     if(evm&&s) for(const [address,state] of Object.entries(s.body.contracts??{}) as [string,Record<string,any>][]) {
@@ -96,13 +107,15 @@ export async function evaluateReadiness(timings: Timing[] = []) {
     (SELECT count(*)::text FROM protocol_events WHERE event_name='Unknown') AS evm_unknown,
     (SELECT count(*)::text FROM protocol_settlements WHERE decode_error IS NOT NULL OR authority='unconfirmed-calldata') AS settlements`);
   for(const [name,count] of Object.entries(counts[0]??{})) check(name,count==='0',`${count} unresolved records`);
+  const age=Date.now()-targetSample.sampledAt;
+  check('verification targets',age>=0 && age<180_000,`Finalized tips sampled at ${new Date(targetSample.sampledAt).toISOString()}`);
   return {ready:checks.every(c=>c.ready),sourceRevision:PROTOCOL_REVISION,decoderVersion:DECODER_VERSION,checkedAt:new Date().toISOString(),targets,checks};
 }
-export async function publishReadiness(referenceMs: number) {
-  const operations: Timing[] = [];
+export async function publishReadiness(referenceMs: number, sample?:TargetSample) {
+  const operations: Timing[] = sample ? [...sample.timings] : [];
   const start = performance.now();
   try {
-    const result = await evaluateReadiness(operations);
+    const result = await evaluateReadiness(operations,sample);
     const timings = { referenceMs, evaluationMs: Math.round(performance.now() - start), operations: [...operations] };
     const body = { ...result, timings };
     await timed(operations, 'db.publish', () => db.execute(sql`INSERT INTO protocol_snapshots(source,resource,body)

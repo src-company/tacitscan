@@ -1,14 +1,17 @@
 import type { APIRoute } from "astro";
 import { getCursor } from "../../lib/queries";
-import { fetchChainTip } from "../../lib/tip";
+import { getChainTipSample } from "../../lib/tip";
+
+import { bitcoinIndexHealthy, INDEX_RECENT_MS } from "../../lib/status";
 
 export const prerender = false;
 
-const STALE_AFTER_SEC = 300;
+const STALE_AFTER_SEC = INDEX_RECENT_MS / 1000;
 
 export const GET: APIRoute = async () => {
   const network = import.meta.env.PUBLIC_NETWORK ?? "mainnet";
-  const [cursor, tip] = await Promise.all([getCursor(network), fetchChainTip()]);
+  const [cursor, sample] = await Promise.all([getCursor(network), getChainTipSample(4000)]);
+  const tip = sample?.height ?? null;
 
   if (!cursor) {
     return json(
@@ -24,8 +27,7 @@ export const GET: APIRoute = async () => {
   const updatedMs = new Date(cursor.updatedAt).getTime();
   const lagSeconds = Math.floor((Date.now() - updatedMs) / 1000);
   const blocksBehindTip = tip !== null ? Math.max(0, tip - cursor.lastIndexedHeight) : null;
-  // Healthy = cursor advancing. Being behind tip is normal during backfill.
-  const healthy = lagSeconds < STALE_AFTER_SEC;
+  const healthy = bitcoinIndexHealthy(cursor.lastIndexedHeight, lagSeconds, tip, Number(process.env.CONFIRMATION_DEPTH ?? 1));
 
   return json(
     {
