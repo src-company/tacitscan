@@ -26,11 +26,13 @@ for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => stop(0, sig
 // Taking the whole container down for it turns one unreachable source into a crash loop that Render suspends.
 const SIDECARS = new Set(['/app/state-service.mjs', '/app/pool-service.mjs']);
 const restarts = new Map();
+// The node key travels as a request header (node-key.mjs). NODE_OPTIONS carries it into each process and the ones it starts.
+const NODE_OPTIONS = [process.env.NODE_OPTIONS, `--import=${new URL('./node-key.mjs', import.meta.url).href}`].filter(Boolean).join(' ');
 function launch(file, env = {}) {
   console.log(`[worker] starting ${file}`);
   const startedAt = Date.now();
   const child = spawn(process.execPath, ['--enable-source-maps', file], {
-    stdio: 'inherit', detached: true, env: { ...process.env, ...env },
+    stdio: 'inherit', detached: true, env: { ...process.env, NODE_OPTIONS, ...env },
   });
   children.add(child);
   child.on('error', error => {
