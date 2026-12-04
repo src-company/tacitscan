@@ -1394,3 +1394,11 @@ main { min-width: 0; width: 100%; }
 .airdrop-banner-dismiss { color: #ede5cf; }
 @media (prefers-color-scheme: dark) { .airdrop-banner { background: var(--bg); border-bottom: 1px solid var(--border); } }
 .conf-mempool, .conf-badge { white-space: nowrap; }
+/* asset page counters: the same tiles as the home page (this class had no rule before) */
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.stats .stat { display: block; padding: 12px 16px; }
+/* in tables (which scroll sideways on phones) short hashes and numbers stay on one line */
+@media (max-width: 720px) {
+  table.list td .mono, table.list td.mono, table.list td a.mono { word-break: normal; overflow-wrap: normal; white-space: nowrap; }
+  table.list td { white-space: nowrap; }
+}
