@@ -26,19 +26,21 @@ import { withFallback, type BitcoinDataSource } from "./source.js";
 import { persistEnvelope, type TxCtx } from "./handlers.js";
 
 import { loadConfig, type Config } from "./config.js";
-import { bitcoinTipProviders, readWalkerTip } from "./bitcoin-tips.js";
+import { bitcoinTipProviders, readWalkerTip } from "./bitcoin-providers.js";
 export { loadConfig } from "./config.js";
 
 // Use Esplora for lookups that need input prevouts. getrawtransaction does not include them.
-export function buildEsploraSource(cfg: Config): BitcoinDataSource {
-  const esplora = new EsploraClient(cfg.esploraUrl, cfg.esploraFallback);
+export function buildEsploraSource(cfg: Config, mirrors: string[] = []): BitcoinDataSource {
+  const esplora = new EsploraClient(cfg.esploraUrl, [cfg.esploraFallback, ...mirrors].filter((url): url is string => !!url));
   if (!cfg.maestroApiKey || (cfg.network !== "mainnet" && !process.env.MAESTRO_URL)) return esplora;
   const maestro = new EsploraClient(cfg.maestroUrl, undefined, { "api-key": cfg.maestroApiKey }, "maestro");
   return withFallback(maestro, esplora);
 }
 
-function buildSource(cfg: Config): BitcoinDataSource {
-  const esplora = buildEsploraSource(cfg);
+function buildSource(cfg: Config, purpose: "blocks" | "mempool" = "blocks"): BitcoinDataSource {
+  const esplora = purpose === "mempool"
+    ? new EsploraClient(cfg.esploraUrl, cfg.esploraFallback)
+    : buildEsploraSource(cfg, cfg.esploraMirrors);
   return cfg.rpcUrls.length ? withFallback(new BitcoinRpcClient(cfg.rpcUrls), esplora) : esplora;
 }
 

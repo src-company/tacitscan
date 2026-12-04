@@ -2,6 +2,7 @@
 // Public free instances: mempool.space, blockstream.info.
 // Same interface ports cleanly to a managed provider later — just swap
 // the BitcoinDataSource impl.
+import { EsploraRateLimit, fetchEsplora } from "./bitcoin-providers.js";
 import type { BitcoinDataSource, FullBlock } from "./source.js";
 
 export interface EsploraTx {
@@ -55,16 +56,18 @@ export interface EsploraBlock {
 export class EsploraClient implements BitcoinDataSource {
   readonly name: string;
   private partialBlock?: { hash: string; txCount: number; pages: EsploraTx[][] };
-  private readonly cooldowns = new Map<string, number>();
+  private readonly endpoints: string[];
   constructor(
-    private readonly primary: string,
-    private readonly fallback?: string,
+    primary: string,
+    fallback?: string | string[],
     // Optional auth headers, e.g. {"api-key": "..."} for Maestro. Merged
     // into every request. We don't bake provider-specific knowledge in;
     // the caller in indexer.ts decides what to send.
     private readonly authHeaders?: Record<string, string>,
     nameOverride?: string,
   ) {
+    const fallbacks = typeof fallback === "string" ? [fallback] : fallback ?? [];
+    this.endpoints = [...new Set([primary, ...fallbacks].map(url => url.replace(/\/+$/, "")))];
     this.name = nameOverride ?? "esplora";
   }
 
@@ -85,10 +88,6 @@ export class EsploraClient implements BitcoinDataSource {
     };
   }
 
-  private endpoints(): string[] {
-    return this.fallback ? [this.primary, this.fallback] : [this.primary];
-  }
-
   private fetchJson<T>(path: string): Promise<T> {
     return this.request(path, (r) => r.json() as Promise<T>);
   }
@@ -101,32 +100,31 @@ export class EsploraClient implements BitcoinDataSource {
   // rotation across requests; the caller can immediately use its next source.
   private async request<T>(path: string, parse: (r: Response) => Promise<T>): Promise<T> {
     let lastError: unknown = new Error(`All ${this.name} endpoints are cooling down`);
+    let notFound: Error | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
       let transient = false;
-      for (const base of this.endpoints()) {
-        if ((this.cooldowns.get(base) ?? 0) > Date.now()) continue;
+      for (const base of this.endpoints) {
         try {
-          const response = await fetch(base + path, {
-            headers: { "user-agent": "tacitscan-indexer/0.1", ...this.authHeaders },
-            signal: AbortSignal.timeout(15_000),
-          });
+          const response = await fetchEsplora(base, path, this.authHeaders);
           if (response.ok) return await parse(response);
-          lastError = new Error(`HTTP ${response.status} from ${this.name} on ${path}`);
-          if (response.status === 429) {
-            const delay = parseRetryAfter(response.headers.get("retry-after")) || 15_000;
-            this.cooldowns.set(base, Date.now() + delay);
-          } else if (response.status >= 500) {
+          const error = new Error(`HTTP ${response.status} from ${this.name} on ${path}`);
+          lastError = error;
+          if (response.status === 404) notFound = error;
+          if (response.status >= 500) {
             transient = true;
           }
           await response.body?.cancel();
         } catch (error) {
           lastError = error;
-          transient = true;
+          if (!(error instanceof EsploraRateLimit)) transient = true;
         }
       }
       if (!transient) break;
       if (attempt === 0) await sleep(500);
     }
+    // A reachable host may lack one mempool tx while its peer is throttled.
+    // Let the poller try the next tx on that host.
+    if (notFound && lastError instanceof EsploraRateLimit) throw notFound;
     throw lastError;
   }
 
@@ -199,10 +197,4 @@ export class EsploraClient implements BitcoinDataSource {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((res) => setTimeout(res, ms));
-}
-
-function parseRetryAfter(header: string | null): number {
-  if (!header) return 0;
-  if (/^\d+$/.test(header.trim())) return Number(header) * 1000;
-  return Math.max(0, Date.parse(header) - Date.now()) || 0;
 }

@@ -1,6 +1,6 @@
 // Run with Node 24, optionally with the worker's Bitcoin provider environment.
 import { loadConfig } from '../src/config.ts';
-import { bitcoinTipProviders, readProviderTip } from '../src/bitcoin-tips.ts';
+import { bitcoinTipProviders, readProviderTip } from '../src/bitcoin-providers.ts';
 
 const cfg = loadConfig();
 const providers = bitcoinTipProviders(cfg);

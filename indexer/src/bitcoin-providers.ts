@@ -7,6 +7,36 @@ interface TipProvider {
   headers?: Record<string, string>;
 }
 
+// The walker, readiness checks, mempool and address worker share one upstream quota
+// inside the indexer process. Keep authenticated quotas separate from public reads.
+const cooldownUntil = new Map<string, number>();
+export class EsploraRateLimit extends Error {}
+
+export async function fetchEsplora(base: string, path: string, headers?: Record<string, string>, timeoutMs = 15_000) {
+  const endpoint = base.replace(/\/+$/, "");
+  const key = JSON.stringify([endpoint, headers?.["api-key"] ?? ""]);
+  const now = Date.now();
+  const until = cooldownUntil.get(key) ?? 0;
+  if (until > now) {
+    const seconds = Math.ceil((until - now) / 1000);
+    throw new EsploraRateLimit(`${new URL(endpoint).host} cooling down for ${seconds}s on ${path}`);
+  }
+  if (until) cooldownUntil.delete(key);
+  const response = await fetch(endpoint + path, {
+    headers: { "user-agent": "tacitscan-indexer/0.1", ...headers }, signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (response.status === 429) {
+    const retry = response.headers.get("retry-after")?.trim() ?? "";
+    const at = Date.now();
+    const expires = /^\d+$/.test(retry) ? at + Number(retry) * 1000 : Date.parse(retry);
+    const deadline = Number.isFinite(expires) && expires > at ? expires : at + 15_000;
+    cooldownUntil.set(key, Math.max(cooldownUntil.get(key) ?? 0, deadline));
+    await response.body?.cancel();
+    throw new EsploraRateLimit(`HTTP 429 from ${new URL(endpoint).host} on ${path}`);
+  }
+  return response;
+}
+
 export function bitcoinTipProviders(cfg: Config): TipProvider[] {
   const providers: TipProvider[] = cfg.rpcUrls.map((url, i) => ({ label: `Bitcoin RPC ${i + 1}`, url, rpc: true }));
   if (cfg.maestroApiKey && (cfg.network === "mainnet" || process.env.MAESTRO_URL)) {
@@ -14,18 +44,23 @@ export function bitcoinTipProviders(cfg: Config): TipProvider[] {
   }
   providers.push({ label: "Esplora", url: cfg.esploraUrl });
   if (cfg.esploraFallback) providers.push({ label: "Esplora fallback", url: cfg.esploraFallback });
+  for (const [i, url] of cfg.esploraMirrors.entries()) {
+    providers.push({ label: `Esplora mirror ${i + 1}`, url });
+  }
   return providers;
 }
 
 export async function readProviderTip(provider: TipProvider): Promise<number> {
-  const url = provider.rpc ? provider.url : provider.url.replace(/\/$/, "") + "/blocks/tip/height";
-  const response = await fetch(url, {
-    method: provider.rpc ? "POST" : "GET",
-    headers: provider.rpc ? { "content-type": "application/json" } : provider.headers,
-    body: provider.rpc ? JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getblockcount", params: [] }) : undefined,
+  const response = provider.rpc ? await fetch(provider.url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getblockcount", params: [] }),
     signal: AbortSignal.timeout(6000),
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  }) : await fetchEsplora(provider.url, "/blocks/tip/height", provider.headers, 6000);
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`HTTP ${response.status}`);
+  }
   let height: unknown;
   if (provider.rpc) {
     const payload = await response.json();

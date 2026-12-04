@@ -11,6 +11,7 @@ export interface Config {
   rpcUrls: string[];
   esploraUrl: string;
   esploraFallback?: string;
+  esploraMirrors: string[];
   // Maestro (gomaestro.org) is Esplora-compatible at the URL level but
   // requires an `api-key` header. When MAESTRO_API_KEY is set we slot
   // it between dRPC and mempool.space in the fallback chain — gives us
@@ -31,6 +32,10 @@ export function loadConfig(): Config {
   const rpcUrls = resolveRpcUrls(network);
   const esploraUrl = process.env.ESPLORA_URL ?? (network === "signet" ? "https://mempool.space/signet/api" : "https://mempool.space/api");
   const esploraFallback = process.env.ESPLORA_FALLBACK_URL || undefined;
+  const publicMainnet = network === "mainnet" && esploraUrl.replace(/\/+$/, "") === "https://mempool.space/api"
+    && (!esploraFallback || esploraFallback.replace(/\/+$/, "") === "https://blockstream.info/api");
+  const mirrors = process.env.ESPLORA_MIRROR_URLS ?? (publicMainnet ? "https://mempool.emzy.de/api,https://mempool.bitaroo.net/api" : "");
+  const esploraMirrors = mirrors.split(",").map(url => url.trim()).filter(Boolean);
   const maestroUrl = process.env.MAESTRO_URL ?? "https://xbt-mainnet.gomaestro-api.org/v0";
   const maestroApiKey = process.env.MAESTRO_API_KEY || undefined;
   const startHeight = Number(process.env.START_HEIGHT ?? 860000);
@@ -53,6 +58,7 @@ export function loadConfig(): Config {
     rpcUrls,
     esploraUrl,
     esploraFallback,
+    esploraMirrors,
     maestroUrl,
     maestroApiKey,
     startHeight,
