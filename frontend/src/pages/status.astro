@@ -31,11 +31,17 @@ const groups = [
   ] },
 ];
 const report = readiness.data;
+const publisher = report.publisher;
+const publisherLabel = {
+  current: 'Report publisher on schedule',
+  overdue: 'Report publisher overdue',
+  waiting: 'Awaiting the first verification report',
+  unavailable: 'Report publication time unavailable',
+}[publisher.status];
 let verification = report.ready ? 'Verification checks passed' : 'Verification checks pending';
 if (readiness.error || report.reason) {
   verification = 'Verification report unavailable';
-  if (report.reason === 'Readiness report is stale') verification = 'Verification report is out of date';
-  if (report.reason === 'No readiness report published') verification = 'Awaiting the first verification report';
+  if (report.reason === 'Readiness report is stale') verification = 'Verification needs a report less than 3 minutes old';
 }
 ---
 <Layout title="Explorer status · tacitscan" description="Bitcoin indexing progress, chain checkpoints and the freshness of verified protocol data.">
@@ -69,8 +75,9 @@ if (readiness.error || report.reason) {
         })}
       </ul></section>)}
       <section class="readiness"><h2>Protocol verification</h2>
-        <p><strong>{verification}</strong>
-        {report.checkedAt && <> · Last checked <time datetime={new Date(report.checkedAt).toISOString()} title={utc(report.checkedAt)}>{relativeTime(report.checkedAt)}</time></>}</p>
+        <p><strong>{publisherLabel}</strong>
+          {publisher.lastPublishedAt && <> · Last published <time datetime={publisher.lastPublishedAt}>{relativeTime(publisher.lastPublishedAt)} ({utc(publisher.lastPublishedAt)})</time></>}</p>
+        <p>{verification}</p>
         <a href="/protocol/diagnostics">View checks and source reports →</a>
       </section>
     </> : <p>Protocol reporting is disabled on this deployment.</p>}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bitcoinStatus, checkpointStatus } from '../src/lib/status.ts';
+import { bitcoinStatus, checkpointStatus, reportPublisher } from '../src/lib/status.ts';
 import { readChainTip } from '../src/lib/tip.ts';
 
 const now = Date.UTC(2026, 11, 4, 5, 30);
@@ -45,4 +45,16 @@ test('a throttled tip provider falls back on the configured Bitcoin network', as
     : new Response(null, { status: 429 }));
   assert.equal(fromMirror, 978710);
   assert.equal(await readChainTip('mainnet', async () => new Response(' ')), null);
+});
+
+test('report publication gets a full 15 minutes independently of verification freshness', () => {
+  for (const age of [0, 3 * 60000, 7 * 60000, 15 * 60000 - 1]) {
+    const published = new Date(now - age).toISOString();
+    assert.deepEqual(reportPublisher(published, now), { status: 'current', lastPublishedAt: published });
+  }
+  const expired = new Date(now - 15 * 60000);
+  assert.deepEqual(reportPublisher(expired, now), { status: 'overdue', lastPublishedAt: expired.toISOString() });
+  assert.equal(reportPublisher(null, now).status, 'waiting');
+  assert.equal(reportPublisher('invalid', now).status, 'unavailable');
+  assert.equal(reportPublisher(new Date(now + 120000), now).status, 'unavailable');
 });

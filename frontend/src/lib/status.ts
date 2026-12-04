@@ -1,6 +1,23 @@
 export const INDEX_RECENT_MS = 5 * 60_000;
 export const REPORT_RECENT_MS = 3 * 60_000;
 
+const PUBLICATION_INTERVAL_LIMIT_MS = 15 * 60_000;
+
+export type ReportPublisher = {
+  status: 'current' | 'overdue' | 'waiting' | 'unavailable';
+  lastPublishedAt: string | null;
+};
+
+export function reportPublisher(publishedAt: string | Date | null, now = Date.now()): ReportPublisher {
+  if (publishedAt === null) return { status: 'waiting', lastPublishedAt: null };
+  const timestamp = new Date(publishedAt).getTime();
+  if (!Number.isFinite(timestamp) || timestamp > now + 60_000) return { status: 'unavailable', lastPublishedAt: null };
+  return {
+    status: now - timestamp >= PUBLICATION_INTERVAL_LIMIT_MS ? 'overdue' : 'current',
+    lastPublishedAt: new Date(timestamp).toISOString(),
+  };
+}
+
 export type StatusLabel = { text: string; tone: "ok" | "warning" | "unknown" };
 export type Checkpoint = {
   source: string;

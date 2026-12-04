@@ -157,7 +157,11 @@ export async function refreshReferences() {
 }
 export async function runReferences():Promise<never> {
   for(;;) {
-    try {await refreshReferences();await publishReadiness();} catch(e) {
+    const start = performance.now();
+    try {
+      await refreshReferences();
+      await publishReadiness(Math.round(performance.now() - start));
+    } catch(e) {
       console.error('[reference] refresh failed',e instanceof Error?e.message:'unknown error');
       await db.execute(sql`UPDATE protocol_snapshots SET error=${e instanceof Error?e.message:'Readiness unavailable'} WHERE source='tacitscan' AND resource='readiness'`).catch(()=>{});
     }

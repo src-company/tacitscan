@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import type { Checkpoint } from './status';
+import { reportPublisher, type Checkpoint, type ReportPublisher } from './status';
 import { db } from '../db';
 import { PROTOCOL_REVISION, DECODER_VERSION } from './protocol';
 export const parityEnabled = () => (process.env.PARITY_UI_ENABLED ?? import.meta.env.PARITY_UI_ENABLED) === 'true';
@@ -162,12 +162,14 @@ export async function nullifierEntries(query='',offset=0) {
 }
 
 export async function protocolReadiness() {
+  const unavailable: ReportPublisher = { status: 'unavailable', lastPublishedAt: null };
   return protocolRead(async()=>{
     const rows=await db.execute<Record<string,any>>(sql`SELECT body,fetched_at,error,fetched_at>now()-interval '3 minutes' AS fresh FROM protocol_snapshots WHERE source='tacitscan' AND resource='readiness'`);
     const row=rows[0];
     const matches=row?.body.sourceRevision===PROTOCOL_REVISION && row?.body.decoderVersion===DECODER_VERSION;
-    return {ready:!!row?.fresh&&!row.error&&row.body.ready===true&&matches,checks:(row?.body.checks??[]) as {name:string;ready:boolean;detail:string}[],checkedAt:row?.body.checkedAt??null,reason:!row?'No readiness report published':!matches?'Readiness report belongs to another protocol revision':!row.fresh?'Readiness report is stale':row.error??null};
-  },{ready:false,checks:[] as {name:string;ready:boolean;detail:string}[],checkedAt:null,reason:'Readiness unavailable'},true);
+    const publisher = row && !row.body?.checkedAt ? unavailable : reportPublisher(row?.fetched_at ?? null);
+    return {publisher,ready:!!row?.fresh&&!row.error&&row.body.ready===true&&matches,checks:(row?.body.checks??[]) as {name:string;ready:boolean;detail:string}[],checkedAt:row?.body.checkedAt??null,reason:!row?'No readiness report published':!matches?'Readiness report belongs to another protocol revision':!row.fresh?'Readiness report is stale':row.error??null};
+  },{publisher:unavailable,ready:false,checks:[] as {name:string;ready:boolean;detail:string}[],checkedAt:null,reason:'Readiness unavailable'},true);
 }
 export async function virtualAssets(query='',offset=0) {
   return protocolRead(async()=>[...await db.execute<Record<string,any>>(sql`

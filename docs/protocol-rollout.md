@@ -224,6 +224,10 @@ running the explorer elsewhere; the adapters are not public hosted APIs.
    canonical/fresh checkpoints, complete validation, supported encodings and
    tree and public-token supply reconciliations pass. `/protocol` displays the published report;
    `/api/protocol?view=readiness` returns 503 when absent, stale or failing.
+   Its `data.publisher` field gives the last publication time and marks the publisher overdue at 15 minutes.
+   Protocol verification still requires a report less than three minutes old. The readiness snapshot in
+   `/api/protocol?view=status` includes the reference refresh duration, readiness evaluation duration and
+   per-query and RPC timings in milliseconds. Worker logs also include failed operations and the final database write.
    The gate does **not** substitute for migration/regression verification.
 9. Only after staging acceptance should a production push/cutover be considered.
    Schedule worker maintenance and retain backups. The production Blueprint
