@@ -1,5 +1,6 @@
 export const INDEX_RECENT_MS = 5 * 60_000;
-export const REPORT_RECENT_MS = 3 * 60_000;
+// A full reference cycle (refresh, then readiness) takes several minutes; a shorter window marks every report stale.
+export const REPORT_RECENT_MS = 15 * 60_000;
 
 const PUBLICATION_INTERVAL_LIMIT_MS = 15 * 60_000;
 

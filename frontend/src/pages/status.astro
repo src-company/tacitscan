@@ -41,7 +41,7 @@ const publisherLabel = {
 let verification = report.ready ? 'Verification checks passed' : 'Verification checks pending';
 if (readiness.error || report.reason) {
   verification = 'Verification report unavailable';
-  if (report.reason === 'Readiness report is stale') verification = 'Verification needs a report less than 3 minutes old';
+  if (report.reason === 'Readiness report is stale') verification = 'Verification needs a report less than 15 minutes old';
 }
 ---
 <Layout title="Explorer status · tacitscan" description="Bitcoin indexing progress, chain checkpoints and the freshness of verified protocol data.">
@@ -83,7 +83,7 @@ if (readiness.error || report.reason) {
     </> : <p>Protocol reporting is disabled on this deployment.</p>}
   </div>
   <p id="refresh-message" role="status"></p>
-  {parityEnabled() && <ProtocolNav />}
+  {parityEnabled() && <ProtocolNav current="status" />}
 </Layout>
 
 <script>
@@ -114,12 +114,12 @@ if (readiness.error || report.reason) {
   .checked, small {color:var(--text-secondary)}
   .checked {margin:4px 0 20px}
   .bitcoin {padding:22px 24px; border-left:4px solid var(--indicator)}
-  [data-tone="ok"] {--indicator:#137758}
-  [data-tone="warning"] {--indicator:#ad6208}
-  [data-tone="unknown"] {--indicator:#68737c}
+  [data-tone="ok"] {--indicator:var(--green)}
+  [data-tone="warning"] {--indicator:var(--accent)}
+  [data-tone="unknown"] {--indicator:var(--text-muted)}
   .dot {display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--indicator); flex:none}
   .bitcoin h2, .state {display:flex; align-items:center; gap:9px}
-  .bitcoin h2 {margin:0; font-size:1.45rem; text-transform:none; letter-spacing:0; color:var(--text)}
+  .bitcoin h2 {margin:0; font-family:var(--serif); font-weight:400; font-size:1.9rem; text-transform:none; letter-spacing:0; color:var(--text)}
   .bitcoin p {margin:6px 0 18px}
   .metrics {border-top:1px solid var(--border); padding-top:14px; display:flex; flex-wrap:wrap; gap:1rem 3.5rem; margin:0}
   dt, small {font-size:.9rem} dd {margin:0; font-weight:600; font-variant-numeric:tabular-nums}

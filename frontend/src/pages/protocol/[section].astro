@@ -2,6 +2,7 @@
 import Layout from '../../layouts/Layout.astro';
 import ProtocolNav from '../../components/ProtocolNav.astro';
 import PublicFields from '../../components/PublicFields.astro';
+import LiveState from '../../components/LiveState.astro';
 import { protocolActivity,protocolStatus,protocolAssets,canonicalRecords,evmVirtualAssets,virtualAssets,acceptedPoolRecords,settlementEffects,bridgeProgress,callProgress,collateralProgress,publicSupply,noteEntries,nullifierEntries,sections,chainName,bitcoinNetwork } from '../../lib/protocol-queries';
 import { shortHex } from '../../lib/format';
 const section=Astro.params.section??'activity';
@@ -30,15 +31,21 @@ const [canonical,effects,bridges,supply,notes,nullifiers,poolNotes,poolExits,poo
 ]);
 const snapshots=status.data.snapshots.filter(s=>section==='assets'?s.resource==='state':section==='pools'?['pools','state'].includes(s.resource):section==='farms'?['farms','farm-program','farm-health'].includes(s.resource):section==='bridge'?s.resource==='reflection':section==='secret-sats'?s.source.startsWith('btc-pool:')||s.resource==='state':section==='collateral'?s.resource==='state':false);
 type PublicRecord=Record<string,any>;
+const live=section==='pools'||section==='farms';
 function pageUrl(n:number) {const u=new URL(Astro.url);u.searchParams.set('page',String(n));return u.pathname+u.search;}
 ---
 <Layout title={`${title} · tacitscan`}>
-  <h1>{title}</h1><ProtocolNav />
-  {activity.error&&<p role="status">{activity.error}</p>}
-  {section==='secret-sats'&&<p>Bitcoin Secret Sats holds Tacit assets and is experimental. The EVM pools hold native ETH in a separate note system. Amounts and note owners inside the pools are private.</p>}
-  {section==='bridge'&&<p>Confirmation, reflection, and destination execution are separate stages. A burn or call alone does not establish completion.</p>}
-  {snapshots.map(s=><section><h2>{s.source} · {s.resource}</h2><p class="muted">Reference: {s.body.source??s.body.provenance} · fetched {new Date(s.fetched_at).toISOString()}{s.error?' · refresh failed':''}</p>
+  <div class="page-header"><h1>{title}</h1>
+    {section==='secret-sats'&&<p class="lede">Bitcoin Secret Sats holds Tacit assets and is experimental. The EVM pools hold native ETH in a separate note system. Amounts and note owners inside the pools are private.</p>}
+    {section==='bridge'&&<p class="lede">Confirmation, reflection, and destination execution are separate stages. A burn or call alone does not establish completion.</p>}
+  </div>
+  <ProtocolNav current={section} />
+  {(section==='pools'||section==='farms')&&<LiveState section={section} network={bitcoinNetwork} />}
+  {activity.error&&<p class="notice" role="status">{live?'The explorer\'s own verified replay is still catching up, so the indexed history below may be incomplete. ':''}{activity.error.replace(' Existing Bitcoin pages remain available.','')} <a href="/status">Status →</a></p>}
+  {snapshots.length>0&&<details class="fold"><summary>Source details <span class="muted">· {snapshots.length} reference snapshot{snapshots.length===1?'':'s'}</span></summary>
+  {snapshots.map(s=><section class="snapshot"><h3>{chainName(s.source.split(':')[1]??s.source)} · {s.resource}</h3><p class="muted small">{s.body.provenance??'reference'} · fetched {new Date(s.fetched_at).toISOString().replace('T',' ').slice(0,19)} UTC{s.error?' · refresh failed':''}</p>
     {Array.isArray(s.body.pools??s.body.farms)?(s.body.pools??s.body.farms).map((item:PublicRecord)=><details><summary>{String(item.pool_id??item.farm_id??'Record')} · {String(item.validation??'reference state')}</summary><PublicFields value={item}/></details>):<PublicFields value={s.body}/>}</section>)}
+  </details>}
   {section==='assets'&&<>
     <p><a href="/assets">Bitcoin asset directory →</a>. Pool registrations preserve their canonical asset ID and exact unit scale.</p>
     {assets.data.map((a:PublicRecord)=><section><h2>{a.symbol??shortHex(a.asset_id)} · {chainName(a.chain_id)}</h2><PublicFields value={a}/></section>)}
@@ -62,15 +69,15 @@ function pageUrl(n:number) {const u=new URL(Astro.url);u.searchParams.set('page'
   {notes.data.length>0&&<section><h2>Public note and position leaves</h2><p class="muted">Separate accumulators retain their own indices. A nullifier does not disclose which private leaf it spends.</p>{notes.data.map(r=><details><summary>{chainName(r.chain_id)} · {r.tree} #{r.leaf_index}</summary><PublicFields value={r}/></details>)}</section>}
   {nullifiers.data.length>0&&<section><h2>Spent nullifiers</h2>{nullifiers.data.map(r=><details><summary>{chainName(r.chain_id)} · {r.tree} · {shortHex(String(r.nullifier))}</summary><PublicFields value={r}/></details>)}</section>}
   {[['Accepted Bitcoin pool notes',poolNotes],['Accepted Bitcoin pool exits',poolExits],['Accepted Bitcoin pool nullifiers',poolNullifiers]].map(([heading,result]:any)=>result.data.length>0&&<section><h2>{heading}</h2><p class="muted">Verified replay through block {result.data[0].checkpoint.height} · {result.data[0].checkpoint.proofSystem}</p>{result.data.map((r:PublicRecord)=><details><summary>{r.body.txid??r.body.nf??r.body.idx}</summary><PublicFields value={r.body}/></details>)}</section>)}
-  <h2>Public activity</h2>
-  <form method="get" style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0">
-    <label>Chain <select name="chain"><option value="">All chains</option>{[bitcoinNetwork,'1','8453','4663'].map(c=><option value={c} selected={chain===c}>{chainName(c)}</option>)}</select></label>
-    <input name="q" value={q} placeholder="Transaction, asset, pool or claim ID" aria-label="Search public activity" maxlength="128"/><button>Filter</button>
+  <h2>Indexed activity</h2>
+  <form method="get" class="filter-bar">
+    <select name="chain" aria-label="Chain"><option value="">All chains</option>{[bitcoinNetwork,'1','8453','4663'].map(c=><option value={c} selected={chain===c}>{chainName(c)}</option>)}</select>
+    <input name="q" value={q} placeholder="Transaction, asset, pool or claim ID" aria-label="Search public activity" maxlength="128"/><button class="btn">Filter</button>
   </form>
-  <p class="muted">Bitcoin records are decoded observations unless validation evidence is shown. EVM rows are emitted contract events. Each chain is ordered by its own block height.</p>
-  <div style="overflow:auto"><table><thead><tr><th>Chain</th><th>Transaction</th><th>Operation</th><th>Block</th><th>Status</th></tr></thead><tbody>
+  <p class="muted small">Bitcoin records are decoded observations unless validation evidence is shown. EVM rows are emitted contract events. Each chain is ordered by its own block height.</p>
+  <div class="card"><table class="list"><thead><tr><th>Chain</th><th>Transaction</th><th>Operation</th><th>Block</th><th>Status</th></tr></thead><tbody>
     {activity.data.map(r=><tr><td>{chainName(r.chain)}</td><td><a class="mono" href={`/protocol/tx/${r.chain}/${r.txid}`}>{shortHex(r.txid)}</a><small> #{r.ordinal}</small></td><td>{r.name}</td><td>{r.height??'Mempool'}</td><td>{r.decode_status==='malformed'?'Malformed':r.validation} · {r.status}</td></tr>)}
   </tbody></table></div>
-  {!activity.data.length&&!activity.error&&<p>No indexed records match this view.</p>}
-  <p>{page>0&&<a href={pageUrl(page-1)}>← Previous </a>}{[activity,canonical,effects,bridges,notes,nullifiers,poolNotes,poolExits,poolNullifiers,bonds,lpAssets,collateral,calls,mintProgress].some(r=>r.data.length===100)&&<a href={pageUrl(page+1)}>Next →</a>}</p>
+  {!activity.data.length&&<p class="empty">{activity.error?'Indexed history appears here once the replay is ready.':'No indexed records match this view.'}</p>}
+  <p class="pager-row">{page>0&&<a href={pageUrl(page-1)}>← Previous </a>}{[activity,canonical,effects,bridges,notes,nullifiers,poolNotes,poolExits,poolNullifiers,bonds,lpAssets,collateral,calls,mintProgress].some(r=>r.data.length===100)&&<a href={pageUrl(page+1)}>Next →</a>}</p>
 </Layout>

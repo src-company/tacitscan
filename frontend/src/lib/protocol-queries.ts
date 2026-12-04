@@ -12,7 +12,7 @@ export async function protocolRead<T>(read:()=>Promise<T>,fallback:T,allowPendin
   try {
     if (!allowPending && (process.env.PARITY_REQUIRE_READY ?? import.meta.env.PARITY_REQUIRE_READY) === 'true') {
       const [report] = await db.execute<{ready:boolean}>(sql`SELECT
-        (error IS NULL AND fetched_at>now()-interval '3 minutes'
+        (error IS NULL AND fetched_at>now()-interval '15 minutes'
         AND body->>'ready'='true' AND body->>'sourceRevision'=${PROTOCOL_REVISION}
         AND body->>'decoderVersion'=${String(DECODER_VERSION)}) AS ready
         FROM protocol_snapshots WHERE source='tacitscan' AND resource='readiness'`);
@@ -164,7 +164,7 @@ export async function nullifierEntries(query='',offset=0) {
 export async function protocolReadiness() {
   const unavailable: ReportPublisher = { status: 'unavailable', lastPublishedAt: null };
   return protocolRead(async()=>{
-    const rows=await db.execute<Record<string,any>>(sql`SELECT body,fetched_at,error,fetched_at>now()-interval '3 minutes' AS fresh FROM protocol_snapshots WHERE source='tacitscan' AND resource='readiness'`);
+    const rows=await db.execute<Record<string,any>>(sql`SELECT body,fetched_at,error,fetched_at>now()-interval '15 minutes' AS fresh FROM protocol_snapshots WHERE source='tacitscan' AND resource='readiness'`);
     const row=rows[0];
     const matches=row?.body.sourceRevision===PROTOCOL_REVISION && row?.body.decoderVersion===DECODER_VERSION;
     const publisher = row && !row.body?.checkedAt ? unavailable : reportPublisher(row?.fetched_at ?? null);
