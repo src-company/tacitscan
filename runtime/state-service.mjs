@@ -27,7 +27,8 @@ const metaNamespace='TACITSCAN_STATE_META';
 const previous=await driver.get(metaNamespace,network);
 let meta=previous?JSON.parse(previous.value.toString()):{epoch:randomBytes(16).toString('hex'),height:start-1,hash:'',start,revision:REVISION};
 if(meta.start!==start||meta.revision!==REVISION) throw new Error('Replay parameters changed; use a fresh state database');
-let scanError=null;
+const retryDelay=Number(process.env.STATE_REPLAY_RETRY_MS||0);
+let scanError='Checking the saved replay checkpoint';
 const save=()=>driver.put(metaNamespace,network,Buffer.from(JSON.stringify(meta)));
 await save();
 // Epoch isolates every accepted-state rebuild. Old namespaces remain recoverable.
@@ -117,7 +118,7 @@ createServer(async(req,res)=>{
     if(!allowed.test(url.pathname)) {res.writeHead(404);res.end();return;}
     url.searchParams.set('network',network);
     const response=await driver.readOnly(()=>request(url.pathname+url.search));
-    res.writeHead(response.status,{'content-type':'application/json','cache-control':'no-store','x-tacit-revision':REVISION,'x-tacit-epoch':meta.epoch});
+    res.writeHead(response.status,{'content-type':'application/json','cache-control':'no-store','x-tacit-revision':REVISION,'x-tacit-epoch':meta.epoch,'x-tacitscan-replay':scanError?'retrying':'available'});
     res.end(await response.text());
   } catch {res.writeHead(503);res.end(JSON.stringify({error:'state unavailable'}));}
 }).listen(Number(process.env.PORT||8787),process.env.BIND_HOST||'127.0.0.1');
@@ -138,7 +139,9 @@ async function bitcoinReorged() {
   if(answers.every(h=>h!==meta.hash)&&answers.length>=Math.min(2,bitcoin.bases.length)) return true;
   throw new Error(`Bitcoin sources disagree about block ${meta.height}; waiting for them to agree`);
 }
+if(retryDelay>0) await new Promise(r=>setTimeout(r,retryDelay));
 for(;;) {
+  let replayStarted=false;
   try {
     const reorged=await bitcoinReorged();
     if(reorged===null) {
@@ -146,20 +149,21 @@ for(;;) {
       await new Promise(r=>setTimeout(r,30000));continue;
     }
     if(reorged||(meta.ethHash&&(await ethBlock(meta.ethHeight)).hash!==meta.ethHash)) {
-      meta={epoch:randomBytes(16).toString('hex'),height:start-1,hash:'',start,revision:REVISION};
-      await save();
+      const reset={epoch:randomBytes(16).toString('hex'),height:start-1,hash:'',start,revision:REVISION};
+      await driver.put(metaNamespace,network,Buffer.from(JSON.stringify(reset)));
       // Restart clears all upstream module-level state and cached derived data.
       process.exit(75);
     }
+    if(Number(BigInt(await ethRpc('eth_chainId')))!==(network==='mainnet'?1:11155111)) throw new Error('Wrong Ethereum replay network');
+    const ethSafe=Number(BigInt(await ethRpc('eth_blockNumber')))-36;
     const next=await driver.transaction(async()=>{
       const saved=JSON.parse((await driver.get(metaNamespace,network)).value.toString());
       if(saved.epoch!==meta.epoch||saved.height!==meta.height||saved.hash!==meta.hash) throw new Error('State changed in another worker');
-      if(Number(BigInt(await ethRpc('eth_chainId')))!==(network==='mainnet'?1:11155111)) throw new Error('Wrong Ethereum replay network');
-      const ethSafe=Number(BigInt(await ethRpc('eth_blockNumber')))-36;
       const ethFrom=await crossouts.consumer.nextFromBlock(network,crossouts.deployment.pool,crossouts.deployment.deployBlock);
       let ethHeight=meta.ethHeight,ethHash=meta.ethHash;
       if(ethFrom<=ethSafe) {
         ethHeight=Math.min(ethFrom+127,ethSafe);ethHash=(await ethBlock(ethHeight)).hash;
+        replayStarted=true;
         const progress=await crossouts.consumer.scan({network,pool:crossouts.deployment.pool,tipHeight:ethHeight+36,fromBlock:ethFrom});
         if(progress.rpcFailed||progress.advancedCursorTo!==ethHeight+1||(await ethBlock(ethHeight)).hash!==ethHash) throw new Error('Cross-out replay failed or reorganized');
       }
@@ -171,6 +175,7 @@ for(;;) {
       // Behind the tip, a scan step takes several blocks (the upstream stops early when its own request budget is spent and
       // resumes from there); at the tip it takes one.
       env.SCAN_BLOCKS_MAINNET=String(behind?Math.min(100,Math.max(1,Number(process.env.STATE_CATCHUP_BLOCKS||10))):1);
+      replayStarted=true;
       const response=await request(`/scan?network=${network}`,'POST');
       if(!response.ok) throw new Error(`Upstream scan HTTP ${response.status}`);
       const height=Number(await env.REGISTRY_KV.get(cursorKey));
@@ -202,8 +207,14 @@ for(;;) {
     }
   } catch(e) {
     scanError=e.message;console.error('[state]',e.message);
-    // Any upstream caches may describe rolled-back writes. Restart before retry.
-    await new Promise(r=>setTimeout(r,10000));process.exit(75);
+    // Only upstream mutations can leave module caches describing rolled-back
+    // writes. Retry read-only dependency failures here with the listener alive.
+    if(!replayStarted) {
+      await new Promise(r=>setTimeout(r,30000));
+      continue;
+    }
+    if(!process.env.STATE_REPLAY_SUPERVISED) await new Promise(r=>setTimeout(r,10000));
+    process.exit(75);
   }
   await new Promise(r=>setTimeout(r,behind?Number(process.env.CATCHUP_POLL_MS||400):Number(process.env.SCAN_POLL_MS||10000)));
 }
