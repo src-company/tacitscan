@@ -8,7 +8,7 @@ RUN cd /opt/tacit/worker && npm ci --omit=dev --ignore-scripts
 # Reviewed exact dependencies and transitive integrity hashes.
 COPY runtime/relay/package.json runtime/relay/package-lock.json /opt/tacit/worker-relay/
 RUN cd /opt/tacit/worker-relay && npm ci --omit=dev --ignore-scripts && npm_config_build_from_source=true npm rebuild better-sqlite3
-COPY runtime/pool-service.mjs /app/pool-service.mjs
+COPY runtime/pool-service.mjs runtime/pool-esplora.mjs runtime/esplora-mirrors.mjs /app/
 COPY runtime/pool-entrypoint.sh /app/pool-entrypoint.sh
 RUN mkdir /data && chown node:node /data
 ENV TACIT_SOURCE_DIR=/opt/tacit PORT=8788 NODE_ENV=production BIND_HOST=0.0.0.0

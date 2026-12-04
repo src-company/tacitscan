@@ -69,6 +69,8 @@ if (missing.length) {
 }
 process.env.TACIT_REFERENCE_URL = 'http://127.0.0.1:8787';
 process.env.BTC_POOL_REFERENCE_URL = 'http://127.0.0.1:8788';
-launch('/app/state-service.mjs', { PORT: '8787', BIND_HOST: '127.0.0.1' });
-launch('/app/pool-service.mjs', { PORT: '8788', BIND_HOST: '127.0.0.1' });
+// The explorer inherits the worker's depth. Only the replay services need a floor of three.
+const replayDepth = String(Math.max(3, Number(process.env.CONFIRMATION_DEPTH || 3)));
+launch('/app/state-service.mjs', { CONFIRMATION_DEPTH: replayDepth, PORT: '8787', BIND_HOST: '127.0.0.1' });
+launch('/app/pool-service.mjs', { CONFIRMATION_DEPTH: replayDepth, PORT: '8788', BIND_HOST: '127.0.0.1' });
 launch('/app/indexer/dist/rollout.js');

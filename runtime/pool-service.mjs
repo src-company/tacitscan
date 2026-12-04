@@ -1,5 +1,6 @@
 // Runs Tacit's canonical shielded replay and transparent-output validator.
 // No wallet, relayer or signing endpoint is started.
+import { poolEsploraOptions } from './pool-esplora.mjs';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -31,7 +32,8 @@ const checkpoint=process.env.BTC_POOL_CHECKPOINT?.match(/^(\d+):([0-9a-f]{64})$/
 if(network==='mainnet'&&!checkpoint) throw new Error('Set a reviewed BTC_POOL_CHECKPOINT (height:hash)');
 if(checkpoint&&(!Number.isSafeInteger(Number(checkpoint[1]))||Number(checkpoint[1])>startHeight)) throw new Error('Checkpoint must be at or before the replay start');
 const chain={...CHAIN_PARAMS[network],...(checkpoint?{checkpoint:{height:Number(checkpoint[1]),hash:checkpoint[2]}}:{})};
-const esplora=makeEsplora(process.env.BTC_POOL_ESPLORA||(network==='signet'?'https://mempool.space/signet/api':'https://mempool.space/api,https://blockstream.info/api'),{hashQuorum:Number(process.env.BTC_POOL_HASH_QUORUM||1)});
+const { bases, options } = poolEsploraOptions(network, process.env, originalFetch);
+const esplora = makeEsplora(bases, options);
 const store=openBtcPoolStore(process.env.BTC_POOL_DB||'/data/pool.db');
 const verifier=makeBtcPoolVerifier({network});
 if(!verifier.enabled) throw new Error(verifier.reason);

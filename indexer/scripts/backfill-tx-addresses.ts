@@ -18,11 +18,12 @@
 //   ESPLORA_FALLBACK_URL (optional)
 import { sql } from "drizzle-orm";
 import { db } from "../src/db.js";
-import { indexTxAddresses, buildSource, loadConfig } from "../src/indexer.js";
+import { needsPrevouts } from "../src/address-enrichment.js";
+import { buildEsploraSource, indexTxAddresses, loadConfig } from "../src/indexer.js";
 
 async function main() {
   const cfg = loadConfig();
-  const source = buildSource(cfg);
+  const source = buildEsploraSource(cfg);
   const concurrency = Number(process.env.CONCURRENCY ?? 8);
 
   // Pull every confirmed envelope that doesn't yet have ANY tx_addresses
@@ -57,6 +58,7 @@ async function main() {
       const txid = rows[i]!.txid;
       try {
         const tx = await source.fetchTx(txid);
+        if (needsPrevouts(tx) || tx.txid !== txid || !tx.status.confirmed) throw new Error("Incomplete confirmed transaction");
         await indexTxAddresses(source, cfg.network, tx);
         done++;
       } catch (e) {

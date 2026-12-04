@@ -24,21 +24,9 @@ import { sql, and, eq, lt } from "drizzle-orm";
 import { db, schema } from "./db.js";
 import { hexToBytes } from "./envelope.js";
 import type { EsploraTx } from "./esplora.js";
-import { containsMagic, decodeTacit } from "./indexer.js";
-import { loadConfig } from "./indexer.js";
-import { EsploraClient } from "./esplora.js";
-import { BitcoinRpcClient } from "./rpc.js";
-import { withFallback, type BitcoinDataSource } from "./source.js";
-
-function buildSource(): BitcoinDataSource {
-  const cfg = loadConfig();
-  const esplora = new EsploraClient(cfg.esploraUrl, cfg.esploraFallback);
-  if (cfg.rpcUrls.length) {
-    const rpc = new BitcoinRpcClient(cfg.rpcUrls);
-    return withFallback(rpc, esplora);
-  }
-  return esplora;
-}
+import { buildSource, containsMagic, decodeTacit, loadConfig } from "./indexer.js";
+import { EsploraRateLimit } from "./bitcoin-providers.js";
+import type { BitcoinDataSource } from "./source.js";
 
 async function tryDecodeTx(tx: EsploraTx): Promise<ReturnType<typeof decodeTacit>> {
   // Cheap magic-byte check before doing any real work. Reject coinbase
@@ -114,7 +102,7 @@ async function insertMempoolEnvelope(
   await db.insert(schema.envelopes).values(insertVals).onConflictDoNothing();
 }
 
-async function pollOnce(
+export async function pollOnce(
   source: BitcoinDataSource,
   network: string,
   seen: Set<string>,
@@ -136,8 +124,9 @@ async function pollOnce(
   let scanned = 0;
 
   let nextIdx = 0;
+  let throttled = false;
   const workers = Array.from({ length: Math.min(concurrency, fresh.length) }, async () => {
-    while (true) {
+    while (!throttled) {
       const i = nextIdx++;
       if (i >= fresh.length) return;
       const txid = fresh[i]!;
@@ -146,7 +135,8 @@ async function pollOnce(
       let tx: EsploraTx;
       try {
         tx = await source.fetchTx(txid);
-      } catch {
+      } catch (error) {
+        if (error instanceof EsploraRateLimit) throttled = true;
         // Tx may have been evicted between the listing and the fetch —
         // ignore; next poll will pick it up if it reappears.
         seen.delete(txid);
@@ -200,7 +190,8 @@ async function expireOldMempool(network: string, maxAgeMs: number): Promise<numb
 
 export async function runMempoolPoller(): Promise<never> {
   const cfg = loadConfig();
-  const source = buildSource();
+  // Reserve additional block mirrors for confirmed history during mempool bursts.
+  const source = buildSource(cfg, "mempool");
   const pollSec = Number(process.env.MEMPOOL_POLL_SEC ?? 5);
   const concurrency = Number(process.env.MEMPOOL_TX_CONCURRENCY ?? 8);
   const seen = new Set<string>();
