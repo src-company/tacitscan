@@ -28,6 +28,11 @@ export type Checkpoint = {
   limited: boolean;
 };
 
+export function bitcoinIndexHealthy(height: number, lagSeconds: number, tip: number | null, depth: number): boolean {
+  const atTarget = tip !== null && tip >= height && Number.isSafeInteger(depth) && depth >= 0 && tip - height <= depth;
+  return atTarget || lagSeconds * 1000 < INDEX_RECENT_MS;
+}
+
 export function bitcoinStatus(height: number | null, updatedAt: Date | null, tip: number | null, now: number): StatusLabel {
   if (height === null || !updatedAt) return { text: "Bitcoin index unavailable", tone: "unknown" };
   const recent = now - updatedAt.getTime() < INDEX_RECENT_MS;

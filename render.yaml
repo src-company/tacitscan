@@ -26,6 +26,11 @@ services:
         fromDatabase:
           name: tacitscan-db
           property: connectionString
+      - key: CONFIRMATION_DEPTH
+        fromService:
+          type: worker
+          name: tacitscan-indexer
+          envVarKey: CONFIRMATION_DEPTH
       - key: PUBLIC_SITE_NAME
         value: tacitscan
       - key: PUBLIC_NETWORK
