@@ -63,31 +63,25 @@ export async function refreshCanonicalRecords(base:URL,network:string) {
   const status=await readJson(new URL('/tacitscan/status',base));
   if(status.network!==network||status.sourceRevision!==PROTOCOL_REVISION||status.error||typeof status.epoch!=='string'||!/^\d+$/.test(status.lastSeq??'')) throw new Error('Canonical replay unavailable');
   const source=`tacit:${network}`;
-  // A page insert is atomic. An interrupted first import can resume from the
-  // last staged row, while consumers still read only the published sequence.
-  const staged=await db.execute<{seq:string;published_epoch:string|null}>(sql`SELECT coalesce(max(seq),0)::text AS seq,
-    (SELECT body->>'epoch' FROM protocol_snapshots WHERE source=${source} AND resource='accepted-state') AS published_epoch
-    FROM protocol_state_changes WHERE source=${source} AND epoch=${status.epoch} AND seq<=${status.lastSeq}`);
-  let after=staged[0]!.seq;
+  const old=await db.execute<{body:Record<string,any>}>(sql`SELECT body FROM protocol_snapshots WHERE source=${source} AND resource='accepted-state'`);
+  let after=old[0]?.body.epoch===status.epoch?String(old[0].body.lastSeq):'0';
   const target=BigInt(status.lastSeq);
-  const pageDeadline=performance.now()+10_000;
   while(BigInt(after)<target) {
     const url=new URL('/tacitscan/changes',base);
     url.searchParams.set('epoch',status.epoch);url.searchParams.set('after',after);url.searchParams.set('at',status.lastSeq);
     const page=await readJson(url);
-    if(page.epoch!==status.epoch||page.sourceRevision!==PROTOCOL_REVISION||!Array.isArray(page.rows)||page.rows.length>1000) throw new Error('Invalid canonical journal page');
+    if(page.epoch!==status.epoch||page.sourceRevision!==PROTOCOL_REVISION||!Array.isArray(page.rows)) throw new Error('Canonical epoch changed during import');
     let next=BigInt(after);
-    for(const row of page.rows) {
-      if(!/^\d+$/.test(row.seq)||BigInt(row.seq)<=next||BigInt(row.seq)>target) throw new Error('Invalid state sequence');
-      next=BigInt(row.seq);
-    }
+    await db.transaction(async t=>{
+      for(const row of page.rows) {
+        if(!/^\d+$/.test(row.seq)||BigInt(row.seq)<=next||BigInt(row.seq)>target) throw new Error('Invalid state sequence');
+        next=BigInt(row.seq);
+        await t.execute(sql`INSERT INTO protocol_state_changes(source,epoch,seq,kind,record_key,body,deleted)
+          VALUES(${source},${status.epoch},${row.seq},${row.kind},${row.record_key},${JSON.stringify(row.body)}::jsonb,${row.deleted===true}) ON CONFLICT DO NOTHING`);
+      }
+    });
     if(next===BigInt(after)) throw new Error('State pagination stalled');
-    await db.execute(sql`INSERT INTO protocol_state_changes(source,epoch,seq,kind,record_key,body,deleted)
-      SELECT ${source},${status.epoch},r.seq,r.kind,r.record_key,r.body,r.deleted
-      FROM jsonb_to_recordset(${JSON.stringify(page.rows)}::jsonb) AS r(seq bigint,kind text,record_key text,body jsonb,deleted boolean)
-      ON CONFLICT DO NOTHING`);
     after=next.toString();
-    if(next<target && performance.now()>=pageDeadline) throw new Error(`Importing canonical state: journal sequence ${after} of ${target}`);
   }
   const now=await readJson(new URL('/tacitscan/status',base));
   if(now.epoch!==status.epoch) throw new Error('State reorganized during import');
@@ -95,19 +89,9 @@ export async function refreshCanonicalRecords(base:URL,network:string) {
     await t.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${network}),81420)`);
     const canonical=await t.execute<{block_hash:string}>(sql`SELECT block_hash FROM blocks WHERE network=${network} AND height=${status.height}`);
     if(canonical[0]?.block_hash!==status.hash) throw new Error('Canonical state checkpoint differs from local chain');
-    const published=await t.execute<{epoch:string|null;seq:string|null;height:number|null}>(sql`SELECT body->>'epoch' AS epoch,
-      body->>'lastSeq' AS seq,(body->>'height')::int AS height FROM protocol_snapshots WHERE source=${source} AND resource='accepted-state'`);
-    const current=published[0];
-    if(current && current.epoch===status.epoch) {
-      if(BigInt(current.seq!)>target || Number(current.height)>status.height) return;
-    } else if((current?.epoch??null)!==staged[0]!.published_epoch) {
-      throw new Error('Another epoch was published during import');
-    }
     const evidence={...status,source:base.origin,provenance:'pinned-upstream-replay'};
     await t.execute(sql`INSERT INTO protocol_snapshots(source,resource,body) VALUES(${source},'accepted-state',${JSON.stringify(evidence)}::jsonb)
       ON CONFLICT(source,resource) DO UPDATE SET body=EXCLUDED.body,fetched_at=now(),error=NULL`);
-    if(current?.epoch && current.epoch!==status.epoch) {
-      await t.execute(sql`DELETE FROM protocol_state_changes WHERE source=${source} AND epoch=${current.epoch}`);
-    }
+    await t.execute(sql`DELETE FROM protocol_state_changes WHERE source=${source} AND epoch<>${status.epoch}`);
   });
 }

@@ -1,5 +1,5 @@
 import { reconcileTrees, readAmmReserves } from './evm-state.js';
-import { publishReadiness, sampleTargets } from './readiness.js';
+import { publishReadiness } from './readiness.js';
 import { refreshPoolRecords,refreshCanonicalRecords } from './reference-records.js';
 import { sql } from 'drizzle-orm';
 import { db } from './db.js';
@@ -8,21 +8,11 @@ import { keccak256, toHex } from 'viem';
 import deployments from './vendor/deployments.json' with { type: 'json' };
 
 export async function readJson(url:URL,timeout=15_000):Promise<Record<string,any>> {
-  let r: Response;
-  try {
-    r=await fetch(url,{signal:AbortSignal.timeout(timeout),headers:{accept:'application/json'}});
-  } catch(e) {
-    const code=(e as {cause?:{code?:string}})?.cause?.code;
-    throw new Error(`Reference ${url.host} unavailable (${code||((e instanceof Error && e.name) || 'network error')})`);
-  }
-  if(!r.ok || r.headers.get('x-tacitscan-replay')==='retrying') {
-    await r.body?.cancel();
-    throw new Error(r.ok?'Canonical replay is retrying':`reference HTTP ${r.status}`);
-  }
+  const r=await fetch(url,{signal:AbortSignal.timeout(timeout),headers:{accept:'application/json'}});
+  if(!r.ok) throw new Error(`reference HTTP ${r.status}`);
   const text=await r.text(); if(text.length>8_000_000) throw new Error('reference response too large');
   const body=JSON.parse(text);
-  if(!body || typeof body!=='object' || Array.isArray(body)) throw new Error('invalid reference response');
-  if(body.error) throw new Error(`Reference ${url.host} reported an error on ${url.pathname}`);
+  if(!body || typeof body!=='object' || Array.isArray(body) || body.error) throw new Error('invalid reference response');
   return body;
 }
 export async function readAllPages(base:URL,path:string,key:string,network:string) {
@@ -79,7 +69,7 @@ export async function refreshReferences() {
     const base=new URL(process.env.TACIT_REFERENCE_URL);
     if(process.env.ACCEPTED_STATE_ENABLED==='true') {
       try {await refreshCanonicalRecords(base,network);} catch(e) {
-        await db.execute(sql`INSERT INTO protocol_snapshots(source,resource,body,error) VALUES(${'tacit:'+network},'accepted-state','{}',${e instanceof Error?e.message:'Canonical import unavailable'}) ON CONFLICT(source,resource) DO UPDATE SET error=EXCLUDED.error`);
+        await db.execute(sql`UPDATE protocol_snapshots SET error=${e instanceof Error?e.message:'Canonical import unavailable'} WHERE source=${'tacit:'+network} AND resource='accepted-state'`);
       }
     }
     if(process.env.PARITY_INDEXING_ENABLED==='true') await refreshSwapEvidence(base,network);
@@ -97,7 +87,7 @@ export async function refreshReferences() {
     const base=new URL(process.env.BTC_POOL_REFERENCE_URL);
     if(process.env.ACCEPTED_STATE_ENABLED==='true') {
       try {await refreshPoolRecords(base,network);} catch(e) {
-        await db.execute(sql`INSERT INTO protocol_snapshots(source,resource,body,error) VALUES(${'btc-pool:'+network},'accepted-records','{}',${e instanceof Error?e.message:'Pool import unavailable'}) ON CONFLICT(source,resource) DO UPDATE SET error=EXCLUDED.error`);
+        await db.execute(sql`UPDATE protocol_snapshots SET error=${e instanceof Error?e.message:'Pool import unavailable'} WHERE source=${'btc-pool:'+network} AND resource='accepted-records'`);
       }
     }
     for(const path of ['status','roots']) await snapshot(`btc-pool:${network}`,path,async()=>{
@@ -169,9 +159,8 @@ export async function runReferences():Promise<never> {
   for(;;) {
     const start = performance.now();
     try {
-      const targets=await sampleTargets();
       await refreshReferences();
-      await publishReadiness(Math.round(performance.now() - start), targets);
+      await publishReadiness(Math.round(performance.now() - start));
     } catch(e) {
       console.error('[reference] refresh failed',e instanceof Error?e.message:'unknown error');
       await db.execute(sql`UPDATE protocol_snapshots SET error=${e instanceof Error?e.message:'Readiness unavailable'} WHERE source='tacitscan' AND resource='readiness'`).catch(()=>{});

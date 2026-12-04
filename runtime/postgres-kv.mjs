@@ -37,7 +37,7 @@ export async function createTransactionalDriver(pg,url) {
       catch(e) {await connection.query('ROLLBACK');throw e;} finally {connection.release();}
     },
     async lastSequence(epoch) {return (await query('SELECT COALESCE(max(seq),0)::text AS seq FROM upstream_changes WHERE epoch=$1',[epoch])).rows[0].seq;},
-    async changes(epoch,after,at) {return (await query('SELECT seq::text,kind,record_key,body,deleted FROM upstream_changes WHERE epoch=$1 AND seq>$2 AND seq<=$3 ORDER BY upstream_changes.seq LIMIT 1000',[epoch,after,at])).rows;},
+    async changes(epoch,after,at) {return (await query('SELECT seq::text,kind,record_key,body,deleted FROM upstream_changes WHERE epoch=$1 AND seq>$2 AND seq<=$3 ORDER BY seq LIMIT 1000',[epoch,after,at])).rows;},
     async claimLease(name) {
       const lease=await pool.connect();
       const locked=(await lease.query('SELECT pg_try_advisory_lock(hashtext($1),81426) AS locked',[name])).rows[0].locked;
