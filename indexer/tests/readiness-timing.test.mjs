@@ -11,7 +11,7 @@ test('published timings identify individual calls and preserve readiness failure
   process.env.EVM_RPC_URL_8453 = '';
   process.env.EVM_RPC_URL_4663 = '';
   const { db } = await import('../src/db.ts');
-  const { publishReadiness } = await import('../src/readiness.ts');
+  const { publishReadiness, sampleTargets } = await import('../src/readiness.ts');
   const dialect = new PgDialect();
   let saved;
   let failWrite = false;
@@ -46,6 +46,11 @@ test('published timings identify individual calls and preserve readiness failure
   }
   assert.equal(operations.get('rpc.evm:8453.tip.eth_chainId')?.failed,true);
   assert.ok(!JSON.stringify(report.timings).includes('private-provider-key'));
+  const targets = await sampleTargets();
+  targets.sampledAt -= 181_000;
+  const aged = await publishReadiness(180_000,targets);
+  assert.equal(aged.checks.find(c => c.name === 'verification targets').ready,false);
+  assert.equal(aged.ready,false);
   failWrite = true;
   await assert.rejects(publishReadiness(0), /write failed/);
   const lastLog = JSON.parse(log.mock.calls.at(-1).arguments[1]);

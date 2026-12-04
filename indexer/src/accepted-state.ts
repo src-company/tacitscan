@@ -9,15 +9,19 @@ export async function runAcceptedState():Promise<never> {
   const network=process.env.BITCOIN_NETWORK??'mainnet';
   const pool=new URL(process.env.BTC_POOL_REFERENCE_URL!);
   const state=new URL(process.env.TACIT_REFERENCE_URL!);
+  let validatedEpoch:string|undefined;
   for(;;) {
     try {
       const status=await readJson(new URL('/tacitscan/status',state));
       if(status.network!==network||status.sourceRevision!==PROTOCOL_REVISION||typeof status.epoch!=='string'||status.error) throw new Error('Canonical state identity/availability mismatch');
       // Rebuilt upstream state invalidates the old proof decisions as one unit.
-      await db.transaction(async t=>{
-        await t.execute(sql`UPDATE protocol_outputs SET validation_status='unchecked' WHERE network=${network} AND EXISTS(SELECT 1 FROM protocol_validation_jobs j WHERE j.network=protocol_outputs.network AND j.txid=protocol_outputs.txid AND j.vout=protocol_outputs.vout AND j.evidence->>'epoch'<>${status.epoch})`);
-        await t.execute(sql`UPDATE protocol_validation_jobs SET status='pending',evidence=NULL,next_attempt_at=now() WHERE network=${network} AND evidence->>'epoch'<>${status.epoch}`);
-      });
+      if(validatedEpoch!==status.epoch) {
+        await db.transaction(async t=>{
+          await t.execute(sql`UPDATE protocol_outputs SET validation_status='unchecked' WHERE network=${network} AND EXISTS(SELECT 1 FROM protocol_validation_jobs j WHERE j.network=protocol_outputs.network AND j.txid=protocol_outputs.txid AND j.vout=protocol_outputs.vout AND j.evidence->>'epoch'<>${status.epoch})`);
+          await t.execute(sql`UPDATE protocol_validation_jobs SET status='pending',evidence=NULL,next_attempt_at=now() WHERE network=${network} AND evidence->>'epoch'<>${status.epoch}`);
+        });
+        validatedEpoch=status.epoch;
+      }
       const jobs=await db.execute<{txid:string;vout:number;block_height:number;block_hash:string}>(sql`
         SELECT txid,vout,block_height,block_hash FROM protocol_validation_jobs
         WHERE network=${network} AND (status='pending' OR checked_at<now()-interval '1 day') AND next_attempt_at<=now() AND block_height<=${status.height}
@@ -42,7 +46,7 @@ export async function runAcceptedState():Promise<never> {
           }
           const evidence={...verdict,publicNoteNullifier:noteNullifier,source:pool.origin,provenance:'pinned-upstream-validator',stateHeight:status.height,checkedAt:new Date().toISOString()};
           await db.transaction(async t=>{
-            const updated=await t.execute(sql`UPDATE protocol_validation_jobs SET status=${verdict.decision},evidence=${JSON.stringify(evidence)}::jsonb,checked_at=now(),last_error=NULL
+            const updated=await t.execute(sql`UPDATE protocol_validation_jobs SET status=${verdict.decision},evidence=${JSON.stringify(evidence)}::jsonb,checked_at=now(),next_attempt_at=now()+interval '1 day',last_error=NULL
               WHERE network=${network} AND txid=${job.txid} AND vout=${job.vout} AND block_hash=${job.block_hash} RETURNING txid`);
             if(!updated.length) return;
             if(commitment) await t.execute(sql`INSERT INTO protocol_outputs(network,txid,vout,asset_id,commitment,block_height,block_hash,validation_status)
