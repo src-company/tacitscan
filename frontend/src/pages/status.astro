@@ -1,0 +1,127 @@
+---
+import Layout from '../layouts/Layout.astro';
+import ProtocolNav from '../components/ProtocolNav.astro';
+import { bitcoinNetwork, chainName, parityEnabled, protocolReadiness, statusCheckpoints } from '../lib/protocol-queries';
+import { getCursor } from '../lib/queries';
+import { getChainTipSample } from '../lib/tip';
+import { relativeTime } from '../lib/format';
+import { bitcoinStatus, checkpointStatus } from '../lib/status';
+
+Astro.response.headers.set('Cache-Control', 'no-store');
+const [cursor, sample, checkpoints, readiness] = await Promise.all([
+  getCursor(bitcoinNetwork).catch(() => null),
+  getChainTipSample(4000),
+  statusCheckpoints(),
+  protocolReadiness(),
+]);
+const now = Date.now();
+const indexed = cursor?.lastIndexedHeight ?? null;
+const tip = sample?.height ?? null;
+const gap = indexed !== null && tip !== null && tip >= indexed ? tip - indexed : null;
+const bitcoin = bitcoinStatus(indexed, cursor?.updatedAt ?? null, tip, now);
+const formatHeight = (n: string | number | null) => n === null ? '—' : Number(n).toLocaleString('en-US');
+const utc = (date: Date | string | number) => new Date(date).toISOString().replace('T', ' ').slice(0,19) + ' UTC';
+const pool = 'btc-pool:' + bitcoinNetwork;
+const groups = [
+  { title: 'Chain indexing', items: ['1','8453','4663'].map(id => ({ name: chainName(id), source: 'evm:'+id, resource: 'index' })) },
+  { title: 'Bitcoin protocol data', items: [
+    { name: 'Pool replay', source: pool, resource: 'status' },
+    { name: 'Verified pool records', source: pool, resource: 'accepted-records' },
+    { name: 'Verified Tacit state', source: 'tacit:'+bitcoinNetwork, resource: 'accepted-state' },
+  ] },
+];
+const report = readiness.data;
+let verification = report.ready ? 'Verification checks passed' : 'Verification checks pending';
+if (readiness.error || report.reason) {
+  verification = 'Verification report unavailable';
+  if (report.reason === 'Readiness report is stale') verification = 'Verification report is out of date';
+  if (report.reason === 'No readiness report published') verification = 'Awaiting the first verification report';
+}
+---
+<Layout title="Explorer status · tacitscan" description="Bitcoin indexing progress, chain checkpoints and the freshness of verified protocol data.">
+  <div class="status-heading"><h1>Explorer status</h1><a href="/status" id="refresh">Refresh</a></div>
+  <div id="report">
+    <p class="checked">Page checked <time datetime={new Date(now).toISOString()}>{utc(now)}</time><span class="auto"> · Refreshes every minute</span></p>
+    <section class="bitcoin card" data-tone={bitcoin.tone} aria-labelledby="bitcoin-title">
+      <h2 id="bitcoin-title"><span class="dot"></span>{bitcoin.text}</h2>
+      <p>{gap === null
+        ? (indexed === null ? 'The latest indexed block is unavailable.' : 'The distance from the chain tip is unknown.')
+        : `${formatHeight(gap)} ${gap === 1 ? 'block' : 'blocks'} behind the Bitcoin chain tip.`}
+        {gap !== null && gap > 5 && ' Recent confirmed transactions may be missing from the explorer.'}</p>
+      <dl class="metrics">
+        <div><dt>Indexed block</dt><dd>{formatHeight(indexed)}</dd></div>
+        <div><dt>Chain tip</dt><dd title={sample ? 'Sampled '+utc(sample.sampledAt) : undefined}>{formatHeight(tip)}</dd></div>
+        <div><dt>Last indexed</dt><dd>{cursor ? <time datetime={cursor.updatedAt.toISOString()}>{relativeTime(cursor.updatedAt)} <small>{utc(cursor.updatedAt)}</small></time> : '—'}</dd></div>
+      </dl>
+    </section>
+    {parityEnabled() ? <>
+      {groups.map(group => <section class="group"><h2>{group.title}</h2><ul class="rows card">
+        {group.items.map(item => {
+          const row = checkpoints.data.find(r => r.source === item.source && r.resource === item.resource);
+          const state = checkpointStatus(row, now, !!checkpoints.error);
+          return <li><div><strong>{item.name}</strong>
+            <small>{row?.height != null && 'Block '+formatHeight(row.height)}
+              {row?.height != null && row.reported_at && ' · '}
+              {row?.reported_at && <time datetime={new Date(row.reported_at).toISOString()} title={utc(row.reported_at)}>{relativeTime(row.reported_at)}</time>}
+            </small>
+            {row?.limited && <small>Last report mentioned a provider rate limit.</small>}
+          </div><span class="state" data-tone={state.tone}><span class="dot"></span>{state.text}</span></li>;
+        })}
+      </ul></section>)}
+      <section class="readiness"><h2>Protocol verification</h2>
+        <p><strong>{verification}</strong>
+        {report.checkedAt && <> · Last checked <time datetime={new Date(report.checkedAt).toISOString()} title={utc(report.checkedAt)}>{relativeTime(report.checkedAt)}</time></>}</p>
+        <a href="/protocol/diagnostics">View checks and source reports →</a>
+      </section>
+    </> : <p>Protocol reporting is disabled on this deployment.</p>}
+  </div>
+  <p id="refresh-message" role="status"></p>
+  {parityEnabled() && <ProtocolNav />}
+</Layout>
+
+<script>
+  const report = document.getElementById('report')!;
+  const message = document.getElementById('refresh-message')!;
+  let refreshing = false;
+  async function refresh() {
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      const response = await fetch('/status', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+      if (!response.ok) throw new Error();
+      const next = new DOMParser().parseFromString(await response.text(), 'text/html').getElementById('report');
+      if (!next) throw new Error();
+      report.replaceChildren(...next.childNodes);
+      message.textContent = '';
+    } catch {
+      message.textContent = 'Refresh failed. Showing the last successful check.';
+    } finally { refreshing = false; }
+  }
+  document.getElementById('refresh')?.addEventListener('click', e => { e.preventDefault(); void refresh(); });
+  setInterval(() => { if (!document.hidden) void refresh(); }, 60_000);
+</script>
+
+<style>
+  .status-heading {display:flex; align-items:baseline; justify-content:space-between; gap:1rem}
+  .status-heading h1 {margin-bottom:0}
+  .checked, small {color:var(--text-secondary)}
+  .checked {margin:4px 0 20px}
+  .bitcoin {padding:22px 24px; border-left:4px solid var(--indicator)}
+  [data-tone="ok"] {--indicator:#137758}
+  [data-tone="warning"] {--indicator:#ad6208}
+  [data-tone="unknown"] {--indicator:#68737c}
+  .dot {display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--indicator); flex:none}
+  .bitcoin h2, .state {display:flex; align-items:center; gap:9px}
+  .bitcoin h2 {margin:0; font-size:1.45rem; text-transform:none; letter-spacing:0; color:var(--text)}
+  .bitcoin p {margin:6px 0 18px}
+  .metrics {border-top:1px solid var(--border); padding-top:14px; display:flex; flex-wrap:wrap; gap:1rem 3.5rem; margin:0}
+  dt, small {font-size:.9rem} dd {margin:0; font-weight:600; font-variant-numeric:tabular-nums}
+  .group h2, .readiness h2 {margin:22px 0 8px}
+  .rows {margin:0; padding:0; list-style:none}
+  .rows li {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 14px; padding:10px 16px}
+  .rows li+li {border-top:1px solid var(--border)}
+  small {display:block}
+  .readiness p {margin:0 0 4px}
+  #refresh-message:empty {display:none}
+  @media (scripting: none) { .auto {display:none} }
+</style>

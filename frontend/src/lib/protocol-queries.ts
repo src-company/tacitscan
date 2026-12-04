@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import type { Checkpoint } from './status';
 import { db } from '../db';
 import { PROTOCOL_REVISION, DECODER_VERSION } from './protocol';
 export const parityEnabled = () => (process.env.PARITY_UI_ENABLED ?? import.meta.env.PARITY_UI_ENABLED) === 'true';
@@ -43,6 +44,23 @@ export async function protocolActivity(section='activity',chain='',query='',offs
     return [...rows];
   },[] as Record<string,any>[]);
 }
+// The public status page needs checkpoints, not entire reference bodies or bootstrap cursors.
+export async function statusCheckpoints() {
+  const pool = 'btc-pool:' + bitcoinNetwork;
+  const tacit = 'tacit:' + bitcoinNetwork;
+  return protocolRead(async () => [...await db.execute<Checkpoint>(sql`
+    SELECT source, 'index' AS resource, height::text, updated_at AS reported_at,
+           error IS NOT NULL AS failed, false AS limited
+      FROM protocol_cursors WHERE source IN ('evm:1', 'evm:8453', 'evm:4663')
+    UNION ALL
+    SELECT source, resource, body->>'height', CASE WHEN body <> '{}'::jsonb THEN fetched_at END,
+           error IS NOT NULL, coalesce(body->>'lastError', '') LIKE '%429%'
+      FROM protocol_snapshots
+      WHERE (source=${pool} AND resource IN ('status', 'accepted-records'))
+         OR (source=${tacit} AND resource='accepted-state')
+  `)], [] as Checkpoint[], true);
+}
+
 export async function protocolStatus() {
   return protocolRead(async()=>{
     const [cursors,snapshots]=await Promise.all([
