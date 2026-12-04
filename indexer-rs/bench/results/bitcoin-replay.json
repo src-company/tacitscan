@@ -1,0 +1,86 @@
+{
+  "counts": {
+    "blocks": 6,
+    "cursor": 1,
+    "assets": 0,
+    "envelopes": 16,
+    "commitments": 19,
+    "tx_addresses": 21,
+    "address_enrichment_jobs": 0,
+    "protocol_envelopes": 16,
+    "protocol_scan_windows": 6,
+    "protocol_cursors": 1,
+    "protocol_validation_jobs": 31,
+    "protocol_outputs": 20,
+    "protocol_spends": 2
+  },
+  "digest": "6deefd244d95afd6914e522dce57b1070564896c55f032edf95fddc1f1618df5",
+  "samples": {
+    "node": [
+      {
+        "wall_s": 4.061113067902625,
+        "cpu_s": 4.055213,
+        "peak_mib": 332.5390625
+      },
+      {
+        "wall_s": 4.33676944905892,
+        "cpu_s": 4.3113779999999995,
+        "peak_mib": 331.9765625
+      },
+      {
+        "wall_s": 4.2586276029469445,
+        "cpu_s": 4.2684809999999995,
+        "peak_mib": 331.62109375
+      },
+      {
+        "wall_s": 4.14848565205466,
+        "cpu_s": 4.108701,
+        "peak_mib": 331.89453125
+      },
+      {
+        "wall_s": 4.311371948919259,
+        "cpu_s": 4.255163,
+        "peak_mib": 331.16015625
+      }
+    ],
+    "rust": [
+      {
+        "wall_s": 1.545258704922162,
+        "cpu_s": 0.984494,
+        "peak_mib": 63.05078125
+      },
+      {
+        "wall_s": 1.6274801830295473,
+        "cpu_s": 1.0301289999999999,
+        "peak_mib": 62.89453125
+      },
+      {
+        "wall_s": 1.6013878009980544,
+        "cpu_s": 1.019074,
+        "peak_mib": 62.94921875
+      },
+      {
+        "wall_s": 1.6938208029605448,
+        "cpu_s": 1.100766,
+        "peak_mib": 62.96484375
+      },
+      {
+        "wall_s": 1.7230623989598826,
+        "cpu_s": 1.112231,
+        "peak_mib": 62.984375
+      }
+    ]
+  },
+  "medians": {
+    "node": {
+      "wall_s": 4.2586276029469445,
+      "cpu_s": 4.255163,
+      "peak_mib": 331.89453125
+    },
+    "rust": {
+      "wall_s": 1.6274801830295473,
+      "cpu_s": 1.0301289999999999,
+      "peak_mib": 62.96484375
+    }
+  }
+}
