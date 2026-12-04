@@ -19,32 +19,6 @@ async function timed<T>(timings: Timing[], operation: string, run: () => Promise
   }
 }
 
-// Cache only the contiguous prefix for this process. The generation and tail
-// are read in one SQL snapshot so a concurrent rewind invalidates the proof.
-const prefixes = new Map<string, { generation: string; height: number }>();
-export async function reviewedCoverage(source: string, start: number, target: number): Promise<number | null> {
-  if (target < start) return null;
-  const key = JSON.stringify([source, start, PROTOCOL_REVISION, DECODER_VERSION]);
-  const prefix = prefixes.get(key);
-  const rows = await db.execute<{ generation: string; covered: string }>(sql`
-    WITH boundary AS (
-      SELECT generation, CASE WHEN generation=${prefix?.generation??'-1'}::bigint
-        THEN least(${target}::bigint,${prefix?.height??start-1}::bigint) ELSE ${start-1}::bigint END AS verified
-      FROM protocol_coverage_generation WHERE singleton
-    )
-    SELECT generation::text,(CASE WHEN verified>=${target} THEN verified ELSE coalesce((
-      SELECT upper(piece)-1 FROM unnest((
-        SELECT range_agg(int8range(greatest(first_height,verified+1),least(last_height,${target}::bigint),'[]'))
-        FROM protocol_scan_windows WHERE source=${source} AND revision=${PROTOCOL_REVISION} AND decoder_version=${DECODER_VERSION}
-        AND (${source.startsWith('bitcoin:')} OR traced) AND last_height>verified AND first_height<=${target}
-      )) piece WHERE piece @> (verified+1)
-    ),verified) END)::text AS covered FROM boundary`);
-  if (!rows[0]) return null;
-  const height = Number(rows[0].covered);
-  prefixes.set(key, { generation: rows[0].generation, height });
-  return height >= start ? height : null;
-}
-
 function evmRpc(timings: Timing[], chain: string | number, purpose: string) {
   const rpc = makeRpc(process.env[`EVM_RPC_URL_${chain}`] ?? '');
   return <T>(method: string, params: unknown[] = []) =>
@@ -82,7 +56,15 @@ export async function evaluateReadiness(timings: Timing[] = [], sample?:TargetSa
   for(const [source,target] of Object.entries(targets)) {
     const bitcoin=source.startsWith('bitcoin:');
     const start=bitcoin?cfg.startHeight:Math.min(...deployments.contracts.filter(c=>`evm:${c.chainId}`===source).map(c=>c.startBlock));
-    const covered=await timed(timings, 'db.coverage.'+source, () => reviewedCoverage(source,start,target));
+    // Merge overlapping replay windows using the greatest prior endpoint.
+    const rows=await query<{covered:string|null}>(`coverage.${source}`, sql`
+      WITH windows AS (
+        SELECT greatest(first_height,${start}) AS lo,least(last_height,${target}) AS hi
+        FROM protocol_scan_windows WHERE source=${source} AND revision=${PROTOCOL_REVISION} AND decoder_version=${DECODER_VERSION}
+          AND (${bitcoin} OR traced) AND last_height>=${start} AND first_height<=${target}
+      ), boundaries AS (
+        SELECT lo,hi,max(hi) OVER(ORDER BY lo,hi ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS previous FROM windows
+      ) SELECT CASE WHEN count(*)=0 OR min(lo)>${start} OR bool_or(lo>coalesce(previous,${start}-1)+1) THEN NULL ELSE max(hi)::text END AS covered FROM boundaries`);
     const cursor=await query<{height:string;block_hash:string;error:string|null}>(`cursor.${source}`, sql`SELECT height,block_hash,error FROM protocol_cursors WHERE source=${source}`);
     let canonicalCursor=false;
     if(cursor[0]) try {
@@ -92,7 +74,7 @@ export async function evaluateReadiness(timings: Timing[] = [], sample?:TargetSa
         : (await evmRpc(timings, source.split(':')[1]!, 'cursor')<{hash:string}>('eth_getBlockByNumber',['0x'+height.toString(16),false])).hash;
       canonicalCursor=hash===cursor[0].block_hash;
     } catch {canonicalCursor=false;}
-    check(`${source} replay`,canonicalCursor&&Number(cursor[0]?.height??-1)>=target&&target>=start&&(covered??-1)>=target&&!cursor[0]?.error,`${start}..${target}; continuous reviewed coverage through ${covered??'missing/gapped'}; cursor ${canonicalCursor?'canonical':'unmatched'}${cursor[0]?.error?'; '+cursor[0].error:''}`);
+    check(`${source} replay`,canonicalCursor&&Number(cursor[0]?.height??-1)>=target&&target>=start&&Number(rows[0]?.covered??-1)>=target&&!cursor[0]?.error,`${start}..${target}; continuous reviewed coverage through ${rows[0]?.covered??'missing/gapped'}; cursor ${canonicalCursor?'canonical':'unmatched'}${cursor[0]?.error?'; '+cursor[0].error:''}`);
   }
   for(const [source,resource] of [[`tacit:${cfg.network}`,'accepted-state'],[`btc-pool:${cfg.network}`,'accepted-records'],...([1,8453,4663].map(c=>[`evm:${c}`,'state']))]) {
     const rows=await query<{body:Record<string,any>;error:string|null;fresh:boolean}>(`snapshot.${source}.${resource}`, sql`SELECT body,error,fetched_at>now()-interval '15 minutes' AS fresh FROM protocol_snapshots WHERE source=${source!} AND resource=${resource!}`);
