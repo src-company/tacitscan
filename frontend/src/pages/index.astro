@@ -1,7 +1,7 @@
 ---
 import { cached } from "../lib/cache";
 import Layout from "../layouts/Layout.astro";
-import { getRecentEnvelopes, getCursor, getDuplicateTickers, getRecentBlocks } from "../lib/queries";
+import { getRecentEnvelopes, getCursor, getDuplicateTickers, getRecentBlocks, getEnvelopesCount } from "../lib/queries";
 import { sql, desc, eq } from "drizzle-orm";
 import { db, schema } from "../db";
 import { shortHex, relativeTime, formatAmount, describeBadge, displayAssetName } from "../lib/format";
@@ -17,13 +17,13 @@ const network = import.meta.env.PUBLIC_NETWORK ?? "mainnet";
 const [recent, cursor, statsRow, recentAssets, tip, duplicates, recentBlocks] = await cached(`homepage:${network}`, 10000, () => Promise.all([
   getRecentEnvelopes(10),
   getCursor(network),
-  db.execute<{ assets: number; envelopes: number; cetch: number; t_petch: number }>(sql`
+  // The envelope total comes from the shared, cached opcode counts: counting the table here took seconds a load.
+  Promise.all([db.execute<{ assets: number; cetch: number; t_petch: number }>(sql`
     SELECT
       (SELECT COUNT(*) FROM assets WHERE network = ${network})::int AS assets,
-      (SELECT COUNT(*) FROM envelopes WHERE network = ${network})::int AS envelopes,
       (SELECT COUNT(*) FROM assets WHERE network = ${network} AND kind = 'cetch')::int AS cetch,
       (SELECT COUNT(*) FROM assets WHERE network = ${network} AND kind = 't_petch')::int AS t_petch
-  `),
+  `), getEnvelopesCount()]).then(([rows, envelopes]) => rows.map((r) => ({ ...r, envelopes }))),
   db
     .select()
     .from(schema.assets)
@@ -71,7 +71,7 @@ const homeJsonLd = [
   <section class="hero home-hero">
     <div class="hero-top">
       <div>
-        <h1 class="display">Tacit, on chain.</h1>
+        <h1 class="display">Tacit Block Explorer</h1>
         <p class="lede">Every Tacit envelope on Bitcoin, decoded: etches, private transfers, mints, burns, swaps and liquidity. Amounts stay confidential; the public record is all here.</p>
       </div>
       {cursor && (
