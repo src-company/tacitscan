@@ -9,6 +9,19 @@ use std::{
     time::Duration,
 };
 
+pub fn url(chain: i32) -> Result<String> {
+    let alias = match chain {
+        1 => "RPC_ETH",
+        8453 => "RPC_BASE",
+        4663 => "RPC_ROBINHOOD",
+        _ => bail!("unsupported chain"),
+    };
+    std::env::var(format!("EVM_RPC_URL_{chain}"))
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var(alias).ok())
+        .context("missing EVM RPC URL")
+}
 pub struct Rpc {
     urls: Vec<String>,
     client: Http,
@@ -292,7 +305,7 @@ fn address(v: &Value) -> Result<String> {
 }
 pub fn run(chain: i32, stop: Option<i64>) -> Result<()> {
     let mut db = store::connect()?;
-    let mut rpc = Rpc::new(&std::env::var(format!("EVM_RPC_URL_{chain}"))?)?;
+    let mut rpc = Rpc::new(&url(chain)?)?;
     let source = format!("evm:{chain}");
     let require = std::env::var("EVM_REQUIRE_CALL_TRACES").as_deref() == Ok("true");
     loop {

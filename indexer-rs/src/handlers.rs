@@ -39,6 +39,9 @@ pub fn save(t: &mut Transaction, b: &Block, tx: &Value, pos: usize, r: &Value) -
                         | "denomNew"
                         | "slotDenomSats"
                         | "mintAmount"
+                        | "bondAmountTac"
+                        | "timestamp"
+                        | "ammSwapMinBtcOut"
                 ) && v
                     .as_str()
                     .and_then(|s| s.parse::<num_bigint::BigUint>().ok())
@@ -59,126 +62,7 @@ pub fn save(t: &mut Transaction, b: &Block, tx: &Value, pos: usize, r: &Value) -
             f["outputCount"].clone()
         };
     } else {
-        let mappings: &[(&str, &str)] = match op {
-            "CETCH" => &[("rangeproof", "rangeproof")],
-            "T_MINT" => &[
-                ("etch_txid", "etchTxid"),
-                ("rangeproof", "rangeproof"),
-                ("issuer_sig", "issuerSig"),
-            ],
-            "T_PMINT" => &[("etch_txid", "etchTxid"), ("public_amount", "amount")],
-            "CXFER" | "T_CXFER_BPP" | "T_AXFER_VAR" => &[
-                ("kernel_sig", "kernelSig"),
-                ("rangeproof", "rangeproof"),
-                ("n", "n"),
-            ],
-            "T_AXFER" => &[
-                ("kernel_sig", "kernelSig"),
-                ("rangeproof", "rangeproof"),
-                ("n", "n"),
-                ("asset_input_count", "assetInputCount"),
-            ],
-            "T_BURN" => &[
-                ("kernel_sig", "kernelSig"),
-                ("rangeproof", "rangeproof"),
-                ("n", "n"),
-                ("burned_amount", "burnedAmount"),
-                ("public_amount", "burnedAmount"),
-            ],
-            "T_DEPOSIT" if f["isPoolInit"] == true => &[
-                ("denomination", "poolDenom"),
-                ("issuer_sig", "initSig"),
-                ("is_pool_init", "isPoolInit"),
-            ],
-            "T_DEPOSIT" => &[
-                ("denomination", "denomination"),
-                ("kernel_sig", "kernelSig"),
-            ],
-            "T_WITHDRAW" => &[
-                ("denomination", "denomination"),
-                ("public_amount", "denomination"),
-                ("merkle_root", "merkleRoot"),
-                ("nullifier_hash", "nullifierHash"),
-                ("proof_bytes", "proof"),
-            ],
-            "T_DROP" if f["isReclaim"] == true => &[
-                ("public_amount", "capAmount"),
-                ("burned_amount", "perClaim"),
-                ("etch_txid", "reclaimDropId"),
-            ],
-            "T_DROP" => &[
-                ("public_amount", "capAmount"),
-                ("burned_amount", "perClaim"),
-                ("merkle_root", "merkleRoot"),
-                ("asset_input_count", "assetInputCount"),
-                ("kernel_sig", "kernelSig"),
-            ],
-            "T_DCLAIM" => &[("etch_txid", "dropRevealTxid"), ("public_amount", "amount")],
-            "T_WRAPPER_ATTEST" => &[("issuer_sig", "attestationSig")],
-            "T_SLOT_MINT" => &[
-                ("denomination", "denomSats"),
-                ("public_amount", "paymentAmount"),
-            ],
-            "T_SLOT_BURN" => &[
-                ("denomination", "denomSats"),
-                ("merkle_root", "merkleRoot"),
-                ("nullifier_hash", "nullifierHash"),
-                ("proof_bytes", "proof"),
-            ],
-            "T_SLOT_ROTATE" => &[
-                ("denomination", "denomSats"),
-                ("merkle_root", "oldMerkleRoot"),
-                ("nullifier_hash", "oldNullifierHash"),
-                ("proof_bytes", "oldProof"),
-                ("public_amount", "paymentAmount"),
-            ],
-            "T_SLOT_SPLIT" => &[
-                ("asset_id", "assetIdOld"),
-                ("denomination", "denomOld"),
-                ("merkle_root", "oldMerkleRoot"),
-                ("nullifier_hash", "oldNullifierHash"),
-                ("proof_bytes", "oldProof"),
-            ],
-            "T_SLOT_MERGE" => &[("asset_id", "assetIdNew"), ("denomination", "denomNew")],
-            "T_CBTC_TAC_DEPOSIT" => &[
-                ("merkle_root", "targetLeafHash"),
-                ("denomination", "slotDenomSats"),
-                ("public_amount", "mintAmount"),
-                ("proof_bytes", "proof"),
-            ],
-            "T_CBTC_TAC_FORCE_CLOSE" => &[("merkle_root", "targetLeafHash")],
-            "T_CTAC_LIEN_SPLIT" => &[("merkle_root", "positionLeafHash")],
-            "T_BRIDGE_DEPOSIT" => &[
-                ("denom_wei", "denomWei"),
-                ("merkle_root", "ethRoot"),
-                ("nullifier_hash", "nullifierHash"),
-                ("proof_bytes", "proof"),
-            ],
-            "T_BRIDGE_BURN" => &[
-                ("denom_wei", "denomWei"),
-                ("merkle_root", "merkleRoot"),
-                ("nullifier_hash", "nullifierHash"),
-                ("proof_bytes", "proof"),
-                ("eth_recipient", "ethRecipient"),
-            ],
-            "T_BRIDGE_ROTATE" => &[
-                ("denom_wei", "denomWei"),
-                ("merkle_root", "merkleRoot"),
-                ("nullifier_hash", "nullifierHash"),
-                ("proof_bytes", "oldProof"),
-            ],
-            _ => &[],
-        };
-        for &(col, field) in mappings {
-            row[col] = if matches!(
-                col,
-                "kernel_sig" | "issuer_sig" | "rangeproof" | "proof_bytes"
-            ) {
-                bytea(&f[field])
-            } else {
-                f[field].clone()
-            };
-        }
+        project(op, f, &mut row);
         if matches!(op, "CETCH" | "T_PETCH") {
             let asset = asset_id(id)?;
             row["asset_id"] = json!(asset);
@@ -223,28 +107,6 @@ pub fn save(t: &mut Transaction, b: &Block, tx: &Value, pos: usize, r: &Value) -
             row["status"] = json!("malformed");
             row["decode_error"] = json!("asset_id != sha256(etch_txid || 0)");
         }
-        if matches!(
-            op,
-            "CETCH"
-                | "T_MINT"
-                | "T_PMINT"
-                | "T_WITHDRAW"
-                | "T_DCLAIM"
-                | "T_SLOT_MINT"
-                | "T_SLOT_ROTATE"
-                | "T_SLOT_MERGE"
-                | "T_CBTC_TAC_DEPOSIT"
-                | "T_BRIDGE_DEPOSIT"
-                | "T_BRIDGE_ROTATE"
-        ) {
-            row["n"] = json!(1);
-        }
-        if matches!(op, "T_SLOT_SPLIT" | "T_CTAC_LIEN_SPLIT") {
-            row["n"] = json!(f["outputs"].as_array().unwrap().len());
-        }
-        if op == "T_SLOT_MERGE" {
-            row["asset_input_count"] = json!(f["inputs"].as_array().unwrap().len());
-        }
         if matches!(op, "CETCH" | "T_MINT" | "T_PMINT" | "T_WITHDRAW") {
             let mut c = json!({"vout":0,"commitment_c":bytea(if op=="T_WITHDRAW"{&f["recipientCommitment"]}else{&f["commitmentC"]}),"encrypted_amount":bytea(&f["amountCt"])});
             if matches!(op, "T_PMINT" | "T_WITHDRAW") {
@@ -277,4 +139,211 @@ pub fn save(t: &mut Transaction, b: &Block, tx: &Value, pos: usize, r: &Value) -
         insert(t, "commitments", &c, "DO NOTHING")?;
     }
     Ok(())
+}
+
+fn project(op: &str, f: &Value, row: &mut Value) {
+    let mappings: &[(&str, &str)] = match op {
+        "CETCH" => &[("rangeproof", "rangeproof")],
+        "T_MINT" => &[
+            ("etch_txid", "etchTxid"),
+            ("rangeproof", "rangeproof"),
+            ("issuer_sig", "issuerSig"),
+        ],
+        "T_PMINT" => &[("etch_txid", "etchTxid"), ("public_amount", "amount")],
+        "CXFER" | "T_CXFER_BPP" | "T_AXFER_VAR" => &[
+            ("kernel_sig", "kernelSig"),
+            ("rangeproof", "rangeproof"),
+            ("n", "n"),
+        ],
+        "T_AXFER" => &[
+            ("kernel_sig", "kernelSig"),
+            ("rangeproof", "rangeproof"),
+            ("n", "n"),
+            ("asset_input_count", "assetInputCount"),
+        ],
+        "T_BURN" => &[
+            ("kernel_sig", "kernelSig"),
+            ("rangeproof", "rangeproof"),
+            ("n", "n"),
+            ("burned_amount", "burnedAmount"),
+            ("public_amount", "burnedAmount"),
+        ],
+        "T_DEPOSIT" if f["isPoolInit"] == true => &[
+            ("denomination", "poolDenom"),
+            ("issuer_sig", "initSig"),
+            ("is_pool_init", "isPoolInit"),
+        ],
+        "T_DEPOSIT" => &[
+            ("denomination", "denomination"),
+            ("kernel_sig", "kernelSig"),
+        ],
+        "T_WITHDRAW" => &[
+            ("denomination", "denomination"),
+            ("public_amount", "denomination"),
+            ("merkle_root", "merkleRoot"),
+            ("nullifier_hash", "nullifierHash"),
+            ("proof_bytes", "proof"),
+        ],
+        "T_DROP" if f["isReclaim"] == true => &[
+            ("public_amount", "capAmount"),
+            ("burned_amount", "perClaim"),
+            ("etch_txid", "reclaimDropId"),
+        ],
+        "T_DROP" => &[
+            ("public_amount", "capAmount"),
+            ("burned_amount", "perClaim"),
+            ("merkle_root", "merkleRoot"),
+            ("asset_input_count", "assetInputCount"),
+            ("kernel_sig", "kernelSig"),
+        ],
+        "T_DCLAIM" => &[("etch_txid", "dropRevealTxid"), ("public_amount", "amount")],
+        "T_WRAPPER_ATTEST" => &[("issuer_sig", "attestationSig")],
+        "T_SLOT_MINT" => &[
+            ("denomination", "denomSats"),
+            ("public_amount", "paymentAmount"),
+        ],
+        "T_SLOT_BURN" => &[
+            ("denomination", "denomSats"),
+            ("merkle_root", "merkleRoot"),
+            ("nullifier_hash", "nullifierHash"),
+            ("proof_bytes", "proof"),
+        ],
+        "T_SLOT_ROTATE" => &[
+            ("denomination", "denomSats"),
+            ("merkle_root", "oldMerkleRoot"),
+            ("nullifier_hash", "oldNullifierHash"),
+            ("proof_bytes", "oldProof"),
+            ("public_amount", "paymentAmount"),
+        ],
+        "T_SLOT_SPLIT" => &[
+            ("asset_id", "assetIdOld"),
+            ("denomination", "denomOld"),
+            ("merkle_root", "oldMerkleRoot"),
+            ("nullifier_hash", "oldNullifierHash"),
+            ("proof_bytes", "oldProof"),
+        ],
+        "T_SLOT_MERGE" => &[("asset_id", "assetIdNew"), ("denomination", "denomNew")],
+        "T_CBTC_TAC_DEPOSIT" => &[
+            ("merkle_root", "targetLeafHash"),
+            ("denomination", "slotDenomSats"),
+            ("public_amount", "mintAmount"),
+            ("proof_bytes", "proof"),
+        ],
+        "T_CBTC_TAC_FORCE_CLOSE" => &[("merkle_root", "targetLeafHash")],
+        "T_CTAC_LIEN_SPLIT" => &[("merkle_root", "positionLeafHash")],
+        "T_BRIDGE_DEPOSIT" => &[
+            ("denom_wei", "denomWei"),
+            ("merkle_root", "ethRoot"),
+            ("nullifier_hash", "nullifierHash"),
+            ("proof_bytes", "proof"),
+        ],
+        "T_BRIDGE_BURN" => &[
+            ("denom_wei", "denomWei"),
+            ("merkle_root", "merkleRoot"),
+            ("nullifier_hash", "nullifierHash"),
+            ("proof_bytes", "proof"),
+            ("eth_recipient", "ethRecipient"),
+        ],
+        "T_BRIDGE_ROTATE" => &[
+            ("denom_wei", "denomWei"),
+            ("merkle_root", "merkleRoot"),
+            ("nullifier_hash", "nullifierHash"),
+            ("proof_bytes", "oldProof"),
+        ],
+        _ => &[],
+    };
+    for &(col, field) in mappings {
+        row[col] = if matches!(
+            col,
+            "kernel_sig" | "issuer_sig" | "rangeproof" | "proof_bytes"
+        ) {
+            bytea(&f[field])
+        } else {
+            f[field].clone()
+        };
+    }
+    if matches!(
+        op,
+        "CETCH"
+            | "T_MINT"
+            | "T_PMINT"
+            | "T_WITHDRAW"
+            | "T_DCLAIM"
+            | "T_SLOT_MINT"
+            | "T_SLOT_ROTATE"
+            | "T_SLOT_MERGE"
+            | "T_CBTC_TAC_DEPOSIT"
+            | "T_BRIDGE_DEPOSIT"
+            | "T_BRIDGE_ROTATE"
+    ) {
+        row["n"] = json!(1);
+    }
+    if matches!(op, "T_SLOT_SPLIT" | "T_CTAC_LIEN_SPLIT") {
+        row["n"] = json!(f["outputs"].as_array().unwrap().len());
+    }
+    if op == "T_SLOT_MERGE" {
+        row["asset_input_count"] = json!(f["inputs"].as_array().unwrap().len());
+    }
+}
+
+pub fn redecode(db: &mut postgres::Client) -> Result<()> {
+    let mut last = String::new();
+    loop {
+        let rows=db.query("SELECT txid,raw_payload FROM envelopes WHERE opcode='UNKNOWN' AND decode_error LIKE 'unknown opcode 0x%' AND txid>$1 ORDER BY txid LIMIT 200",&[&last])?;
+        for r in &rows {
+            last = r.get(0);
+            let wire: Vec<u8> = r.get(1);
+            let e = match crate::decode::decode(&wire) {
+                Ok(v) => v,
+                Err(e) => {
+                    db.execute(
+                        "UPDATE envelopes SET decode_error=$2 WHERE txid=$1 AND opcode='UNKNOWN'",
+                        &[&last, &e.to_string()],
+                    )?;
+                    continue;
+                }
+            };
+            if !matches!(
+                e.opcode,
+                "T_DROP"
+                    | "T_DCLAIM"
+                    | "T_AXFER_VAR"
+                    | "T_CXFER_BPP"
+                    | "T_WRAPPER_ATTEST"
+                    | "T_SLOT_MINT"
+                    | "T_SLOT_BURN"
+                    | "T_SLOT_ROTATE"
+                    | "T_SLOT_SPLIT"
+                    | "T_SLOT_MERGE"
+                    | "T_CBTC_TAC_DEPOSIT"
+                    | "T_CBTC_TAC_FORCE_CLOSE"
+                    | "T_CTAC_LIEN_SPLIT"
+                    | "T_BRIDGE_DEPOSIT"
+                    | "T_BRIDGE_BURN"
+                    | "T_BRIDGE_ROTATE"
+                    | "T_BRIDGE_NOTE"
+            ) {
+                continue;
+            }
+            let mut row = json!({"opcode":e.opcode,"status":"ok","decode_error":null});
+            if let Some(a) = e.asset {
+                row["asset_id"] = json!(a);
+            }
+            project(e.opcode, &e.fields, &mut row);
+            if e.opcode == "T_AXFER_VAR" {
+                row["asset_input_count"] = e.fields["assetInputCount"].clone();
+            }
+            let cols = row
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(|k| format!("{k}=r.{k}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            db.execute(&format!("UPDATE envelopes e SET {cols} FROM jsonb_populate_record(NULL::envelopes,$2) r WHERE e.txid=$1 AND e.opcode='UNKNOWN'"),&[&last,&row])?;
+        }
+        if rows.len() < 200 {
+            return Ok(());
+        }
+    }
 }

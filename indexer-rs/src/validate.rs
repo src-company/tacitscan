@@ -182,3 +182,17 @@ pub fn batch(db: &mut Client, source: &Source, issuer: bool) -> Result<usize> {
     }
     Ok(rows.len())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::H;
+    use k256::elliptic_curve::sec1::ToEncodedPoint;
+
+    #[test]
+    fn pedersen_generator_matches_the_protocol_vector() {
+        assert_eq!(
+            hex::encode(H.to_affine().to_encoded_point(true)),
+            "02bd7bf40fb5db2f7e0a1e8660ca13df55bb0d9f904e36e6297361f00376865e56"
+        );
+    }
+}

@@ -19,3 +19,6 @@ num-bigint = "0.4"
 httpdate = "1"
 ethabi = "18"
 percent-encoding = "2"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+tokio-postgres-rustls = { version = "0.13", default-features = false }

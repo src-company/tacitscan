@@ -45,3 +45,35 @@ pub fn payload(script: &[u8]) -> Option<Vec<u8>> {
     }
     Some(payload)
 }
+
+pub fn signer(mut script: &[u8]) -> Option<String> {
+    let mut result = None;
+    while let Some(&opcode) = script.first() {
+        if opcode <= 0x4e || opcode == 0x4f || (0x51..=0x60).contains(&opcode) {
+            let data = push(&mut script)?;
+            if result.is_none() && data.len() == 32 && script.first() == Some(&0xac) {
+                result = Some(hex::encode(data));
+            }
+        } else {
+            script = &script[1..];
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::payload;
+
+    #[test]
+    fn frame_accepts_nonminimal_chunk_pushes_and_requires_end_if() {
+        let mut script = vec![32];
+        script.extend([1; 32]);
+        script.extend([0xac, 0, 0x63, 5]);
+        script.extend(b"TACIT");
+        script.extend([0x51, 0x4c, 2, 0x65, 0x03, 1, 0x04, 0x68]);
+        assert_eq!(payload(&script), Some(vec![0x65, 0x03, 0x04]));
+        script.pop();
+        assert_eq!(payload(&script), None);
+    }
+}

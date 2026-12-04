@@ -1,0 +1,42 @@
+{
+  "samples": {
+    "node": [
+      {
+        "wall_s": 9.31162559997756,
+        "peak_sampled_pss_mib": 340.5859375
+      },
+      {
+        "wall_s": 9.228938348940574,
+        "peak_sampled_pss_mib": 353.0537109375
+      },
+      {
+        "wall_s": 9.228831029031426,
+        "peak_sampled_pss_mib": 328.439453125
+      }
+    ],
+    "rust": [
+      {
+        "wall_s": 5.4759086719714105,
+        "peak_sampled_pss_mib": 162.228515625
+      },
+      {
+        "wall_s": 5.38465808192268,
+        "peak_sampled_pss_mib": 163.0234375
+      },
+      {
+        "wall_s": 5.398689364083111,
+        "peak_sampled_pss_mib": 163.25
+      }
+    ]
+  },
+  "medians": {
+    "node": {
+      "wall_s": 9.228938348940574,
+      "peak_sampled_pss_mib": 340.5859375
+    },
+    "rust": {
+      "wall_s": 5.398689364083111,
+      "peak_sampled_pss_mib": 163.0234375
+    }
+  }
+}

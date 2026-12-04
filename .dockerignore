@@ -6,3 +6,6 @@
 **/.env.*
 !**/.env.example
 **/*.log
+
+indexer-rs/target
+**/__pycache__

@@ -13,11 +13,14 @@ def cases():
         for size in (2, 33, 65, 129, 138, 161, 201, 257, 513):
             yield bytes([op])+bytes(size-1)
     # Complete typed fields, malformed lengths and trailing garbage.
-    from fixtures import valid_examples
+    from fixtures import G, valid_examples
     for wire in valid_examples():
         yield wire
         yield wire[:-1]
         yield wire+b'\xff'
+        if G in wire:
+            for point in (bytes(33), b'\x02' + bytes(32), b'\x02' + b'\xff'*32, b'\x02' + (5).to_bytes(32,'big')):
+                yield wire.replace(G, point, 1)
 
 if __name__ == "__main__":
     inputs=list(cases())
@@ -30,4 +33,5 @@ if __name__ == "__main__":
         for i,tag,n,a,b in errors[:20]:
             print(i,tag,n,str(a)[:190],str(b)[:190])
     compare(base,rust)
+    assert len({r['opcode'] for r in base if 'opcode' in r}) == 51
     print(json.dumps({'cases':len(inputs),'valid_opcodes':sorted({r['opcode'] for r in base if 'opcode' in r})},indent=2))

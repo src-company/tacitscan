@@ -22,11 +22,40 @@ try {
     else await sql`CREATE DATABASE ${dbName(name)}`;
   } else if (mode === 'drop') {
     await sql`DROP DATABASE ${dbName(name)}`;
-  } else if (mode === 'dump') {
+  } else if (mode === 'dump' || mode === 'dump-evm') {
+    if (mode === 'dump-evm') tables.push('protocol_blocks','protocol_events','protocol_settlements','protocol_assets');
     for (const table of tables) {
       const rows = await sql.unsafe('SELECT to_jsonb(t) - $1::text[] AS r FROM '+table+' t ORDER BY 1',[volatile]);
       console.log(JSON.stringify({table, rows: rows.map(r => r.r)}));
     }
+  } else if (mode === 'mempool') {
+    const { pollOnce } = await import('../../indexer/dist/mempool.js');
+    const { buildSource, loadConfig } = await import('../../indexer/dist/indexer.js');
+    await pollOnce(buildSource(loadConfig(), 'mempool'), 'mainnet', new Set(), 1);
+  } else if (mode === 'walker') {
+    const { runIndexer } = await import('../../indexer/dist/indexer.js');
+    await runIndexer();
+  } else if (mode === 'seed-bitcoin') {
+    const [height,hash,time] = args;
+    await sql`INSERT INTO cursor(network,last_indexed_height,last_indexed_block_hash) VALUES('mainnet',${height},${hash})`;
+    await sql`INSERT INTO blocks(network,height,block_hash,block_time) VALUES('mainnet',${height},${hash},to_timestamp(${time}))`;
+  } else if (mode === 'progress') {
+    const [s]=await sql`SELECT last_indexed_height AS height,
+      (SELECT count(*)::int FROM address_enrichment_jobs) AS jobs,
+      (SELECT count(*)::int FROM protocol_snapshots WHERE source='tacitscan' AND resource='readiness' AND body ? 'checks') AS reports
+      FROM cursor WHERE network='mainnet'`;
+    console.log(JSON.stringify(s));
+  } else if (mode === 'snapshot-dump') {
+    const rows=await sql`SELECT source,resource,body,error FROM protocol_snapshots ORDER BY source,resource`;
+    console.log(JSON.stringify(rows));
+  } else if (mode === 'seed-evm') {
+    const [chain,height,hash,anchor]=args;
+    await sql`INSERT INTO protocol_cursors(source,height,block_hash) VALUES(${'evm:'+chain},${height},${hash})`;
+    if (anchor === '--anchor') await sql`INSERT INTO protocol_blocks(source,height,block_hash) VALUES(${'evm:'+chain},${height},${hash})`;
+  } else if (mode === 'evm') {
+    const { runEvmIndexer } = await import('../../indexer/dist/evm.js');
+    const [chain,height]=args;
+    await runEvmIndexer(Number(chain),process.env['EVM_RPC_URL_'+chain],Number(height));
   } else if (mode === 'replay') {
     const { processBlock } = await import('../../indexer/dist/indexer.js');
     const { enrichNextAddressJob } = await import('../../indexer/dist/address-enrichment.js');

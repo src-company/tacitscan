@@ -186,6 +186,10 @@ fn mempool(
                         .or_else(|| f.get("outputCount"))
                         .cloned()
                         .or_else(|| {
+                            matches!(op, "T_PREAUTH_BID" | "T_PREAUTH_BID_VAR")
+                                .then(|| json!(d["commitments"].as_array().map_or(0, Vec::len)))
+                        })
+                        .or_else(|| {
                             matches!(op, "CETCH" | "T_MINT" | "T_PMINT" | "T_WITHDRAW")
                                 .then(|| json!(1))
                         });
@@ -223,6 +227,11 @@ pub fn run(name: &str, once: bool) -> Result<()> {
             "mempool" => {
                 if sweep.elapsed() >= Duration::from_secs(3600) {
                     for table in ["envelopes", "protocol_envelopes"] {
+                        if table == "protocol_envelopes"
+                            && !crate::reference::enabled("PARITY_INDEXING_ENABLED")
+                        {
+                            continue;
+                        }
                         db.execute(&format!("DELETE FROM {table} WHERE network=$1 AND chain_status='mempool' AND first_seen_at<now()-interval '14 days'"),&[&src.network])?;
                     }
                     sweep = Instant::now();

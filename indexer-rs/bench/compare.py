@@ -35,6 +35,14 @@ def compare(expected, actual):
         raise AssertionError(f"record count {len(expected)} vs {len(actual)}")
     for i, (a, b) in enumerate(zip(expected, actual)):
         if a != b:
+            if isinstance(a, dict) and 'rows' in a and b.get('table') == a.get('table'):
+                try:
+                    compare(a['rows'],b['rows'])
+                except AssertionError as error:
+                    raise AssertionError(f"{a['table']}: {error}") from None
+            if isinstance(a,dict) and isinstance(b,dict):
+                delta = {key:(a.get(key),b.get(key)) for key in set(a)|set(b) if a.get(key)!=b.get(key)}
+                raise AssertionError(f"record {i}: {a.get('txid', a.get('resource',''))} {str(delta)[:2600]}")
             raise AssertionError(f"record {i} differs: {str(a)[-1200:]} vs {str(b)[-1200:]}")
 
 if __name__ == "__main__":

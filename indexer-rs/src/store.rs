@@ -1,12 +1,18 @@
 use crate::{inspect, load};
 use anyhow::{Context, Result, bail, ensure};
-use postgres::{Client, NoTls, Transaction};
+use postgres::{Client, Transaction};
 use serde_json::{Value, json};
 use std::path::Path;
 use tiny_keccak::{Hasher, Keccak};
 
 pub fn connect() -> Result<Client> {
-    Ok(Client::connect(&std::env::var("DATABASE_URL")?, NoTls)?)
+    let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let tls = tokio_postgres_rustls::MakeRustlsConnect::new(
+        rustls::ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    );
+    Ok(Client::connect(&std::env::var("DATABASE_URL")?, tls)?)
 }
 pub fn migrate(db: &mut Client, dir: &Path) -> Result<()> {
     db.batch_execute("CREATE TABLE IF NOT EXISTS _migrations(filename text PRIMARY KEY,applied_at timestamptz NOT NULL DEFAULT now())")?;
@@ -33,6 +39,26 @@ pub fn migrate(db: &mut Client, dir: &Path) -> Result<()> {
             t.execute("INSERT INTO _migrations(filename) VALUES($1)", &[&name])?;
         }
         t.commit()?;
+    }
+    if crate::reference::enabled("LEGACY_ASSET_ID_REPAIR_ENABLED") {
+        for r in db.query("SELECT asset_id,etch_txid FROM assets", &[])? {
+            let old: String = r.get(0);
+            let new = crate::handlers::asset_id(r.get(1))?;
+            if old == new {
+                continue;
+            }
+            let mut t = db.transaction()?;
+            t.execute(
+                "UPDATE commitments SET asset_id=$2 WHERE asset_id=$1",
+                &[&old, &new],
+            )?;
+            t.execute("UPDATE envelopes SET asset_id=$2 WHERE asset_id=$1 AND opcode IN ('CETCH','T_PETCH')",&[&old,&new])?;
+            t.execute(
+                "UPDATE assets SET asset_id=$2 WHERE asset_id=$1",
+                &[&old, &new],
+            )?;
+            t.commit()?;
+        }
     }
     Ok(())
 }
@@ -287,22 +313,49 @@ fn upsert(t: &mut Transaction, table: &str, row: &Value, keys: &[&str]) -> Resul
     )
 }
 pub fn block(db: &mut Client, network: &str, block: &Value, parity: bool) -> Result<()> {
+    write_block(db, network, block, parity, None)
+}
+pub fn write_block(
+    db: &mut Client,
+    network: &str,
+    block: &Value,
+    parity: bool,
+    repair: Option<(&str, &str)>,
+) -> Result<()> {
     let h = i32::try_from(block["height"].as_i64().context("block height")?)?;
     let hash = block["hash"].as_str().context("block hash")?;
-    let prev = block["previousblockhash"]
-        .as_str()
-        .context("previous hash")?;
+    let prev = if h == 0 && block["previousblockhash"].is_null() {
+        ""
+    } else {
+        block["previousblockhash"]
+            .as_str()
+            .context("previous hash")?
+    };
     let mut t = db.transaction()?;
     lock(&mut t, network)?;
-    let current = t.query_one(
-        "SELECT last_indexed_height,last_indexed_block_hash FROM cursor WHERE network=$1",
-        &[&network],
-    )?;
-    ensure!(
-        current.get::<_, i32>(0) == h - 1
-            && (current.get::<_, String>(1).is_empty() || current.get::<_, String>(1) == prev),
-        "block does not extend cursor at {h}"
-    );
+    if let Some((key, expected_parent)) = repair {
+        ensure!(prev == expected_parent, "repair block changed at {h}");
+        let other = t.query_opt(
+            "SELECT height,block_hash FROM protocol_cursors WHERE source=$1",
+            &[&key],
+        )?;
+        if let Some(o) = other {
+            ensure!(
+                o.get::<_, i64>(0) == i64::from(h) - 1 && o.get::<_, String>(1) == prev,
+                "repair checkpoint changed"
+            );
+        }
+    } else {
+        let current = t.query_one(
+            "SELECT last_indexed_height,last_indexed_block_hash FROM cursor WHERE network=$1",
+            &[&network],
+        )?;
+        ensure!(
+            current.get::<_, i32>(0) == h - 1
+                && (current.get::<_, String>(1).is_empty() || current.get::<_, String>(1) == prev),
+            "block does not extend cursor at {h}"
+        );
+    }
     let time: String = t
         .query_one(
             "SELECT to_timestamp($1)::text",
@@ -355,15 +408,18 @@ pub fn block(db: &mut Client, network: &str, block: &Value, parity: bool) -> Res
         }
         let src = format!("bitcoin:{network}");
         t.execute("INSERT INTO protocol_scan_windows(source,first_height,last_height,block_hash,revision,decoder_version) VALUES($1,$2,$2,$3,'7a917a8ec4dad72210351d80bcbf269073ac790d',2) ON CONFLICT(source,first_height,last_height) DO UPDATE SET block_hash=EXCLUDED.block_hash,revision=EXCLUDED.revision,decoder_version=EXCLUDED.decoder_version,completed_at=now()",&[&src,&i64::from(h),&hash])?;
-        t.execute("INSERT INTO protocol_cursors(source,height,block_hash) VALUES($1,$2,$3) ON CONFLICT(source) DO UPDATE SET height=EXCLUDED.height,block_hash=EXCLUDED.block_hash,updated_at=now(),error=NULL",&[&src,&i64::from(h),&hash])?;
+        let cursor_source = repair.map(|(key, _)| key).unwrap_or(&src);
+        t.execute("INSERT INTO protocol_cursors(source,height,block_hash) VALUES($1,$2,$3) ON CONFLICT(source) DO UPDATE SET height=EXCLUDED.height,block_hash=EXCLUDED.block_hash,updated_at=now(),error=NULL",&[&cursor_source,&i64::from(h),&hash])?;
     }
     t.execute("INSERT INTO blocks(network,height,block_hash,block_time) VALUES($1,$2,$3,to_timestamp($4)) ON CONFLICT(network,height) DO UPDATE SET block_hash=EXCLUDED.block_hash,block_time=EXCLUDED.block_time,processed_at=now()",&[&network,&h,&hash,&(block["timestamp"].as_i64().unwrap() as f64)])?;
-    t.execute("UPDATE cursor SET last_indexed_height=$2,last_indexed_block_hash=$3,updated_at=now() WHERE network=$1",&[&network,&h,&hash])?;
+    if repair.is_none() {
+        t.execute("UPDATE cursor SET last_indexed_height=$2,last_indexed_block_hash=$3,updated_at=now() WHERE network=$1",&[&network,&h,&hash])?;
+    }
     t.commit()?;
     Ok(())
 }
 pub fn replay(paths: &[String]) -> Result<()> {
-    let network = std::env::var("NETWORK").unwrap_or_else(|_| "mainnet".into());
+    let network = std::env::var("BITCOIN_NETWORK").unwrap_or_else(|_| "mainnet".into());
     let Some(first) = paths.first() else {
         bail!("expected block paths")
     };

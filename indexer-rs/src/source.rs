@@ -28,8 +28,8 @@ pub struct Source {
     rpcs: Vec<String>,
     esploras: Vec<(String, Option<String>)>,
     quotas: Quotas,
-    turn: usize,
-    pages: Option<(String, usize, Vec<Value>)>,
+    turn: Arc<std::sync::atomic::AtomicUsize>,
+    pages: Option<(String, usize, Vec<Option<Vec<Value>>>)>,
 }
 impl Source {
     pub fn new() -> Result<Self> {
@@ -94,8 +94,12 @@ impl Source {
             client,
             rpcs,
             esploras,
-            quotas: Default::default(),
-            turn: 0,
+            quotas: {
+                static SHARED: std::sync::LazyLock<Quotas> =
+                    std::sync::LazyLock::new(Default::default);
+                SHARED.clone()
+            },
+            turn: Default::default(),
             pages: None,
         })
     }
@@ -163,8 +167,7 @@ impl Source {
         Ok(result["result"].clone())
     }
     fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
-        let start = self.turn;
-        self.turn = self.turn.wrapping_add(1);
+        let start = self.turn.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         for i in 0..self.rpcs.len() {
             if let Ok(v) = self.rpc_at(&self.rpcs[(start + i) % self.rpcs.len()], method, &params) {
                 return Ok(v);
@@ -304,17 +307,59 @@ impl Source {
             .as_ref()
             .is_some_and(|(id, count, _)| id == &hash && *count == n)
         {
-            self.pages = Some((hash.clone(), n, vec![]));
+            self.pages = Some((hash.clone(), n, vec![None; n.div_ceil(25)]));
         }
-        while self.pages.as_ref().unwrap().2.len() < n {
-            let off = self.pages.as_ref().unwrap().2.len();
-            let page: Vec<Value> =
-                self.get_value(&format!("/block/{hash}/txs/{off}"), |r| Ok(r.json()?))?;
-            ensure!(page.len() == (n - off).min(25), "incomplete page at {off}");
-            self.pages.as_mut().unwrap().2.extend(page);
+        let missing: Vec<usize> = self
+            .pages
+            .as_ref()
+            .unwrap()
+            .2
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| p.is_none().then_some(i))
+            .collect();
+        for batch in missing.chunks(8) {
+            let source = &*self;
+            let results = std::thread::scope(|scope| {
+                let mut jobs = vec![];
+                for &page in batch {
+                    let off = page * 25;
+                    let path = format!("/block/{hash}/txs/{off}");
+                    jobs.push(scope.spawn(move || -> Result<Vec<Value>> {
+                        let txs: Vec<Value> = source.get_value(&path, |r| Ok(r.json()?))?;
+                        ensure!(txs.len() == (n - off).min(25), "incomplete page at {off}");
+                        Ok(txs)
+                    }));
+                }
+                jobs.into_iter()
+                    .map(|job| {
+                        job.join()
+                            .unwrap_or_else(|_| Err(anyhow!("block page task stopped")))
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let mut failure = None;
+            for (&page, v) in batch.iter().zip(results) {
+                match v {
+                    Ok(txs) => self.pages.as_mut().unwrap().2[page] = Some(txs),
+                    Err(e) => failure = Some(e),
+                }
+            }
+            if let Some(e) = failure {
+                return Err(e);
+            }
         }
+        let txs: Vec<_> = self
+            .pages
+            .take()
+            .unwrap()
+            .2
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect();
         Ok(
-            json!({"hash":hash,"height":height,"timestamp":data["timestamp"],"previousblockhash":data["previousblockhash"],"tx_count":n,"txs":self.pages.take().unwrap().2}),
+            json!({"hash":hash,"height":height,"timestamp":data["timestamp"],"previousblockhash":data["previousblockhash"],"tx_count":n,"txs":txs}),
         )
     }
 }

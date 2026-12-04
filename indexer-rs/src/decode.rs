@@ -68,7 +68,17 @@ impl<'a> Cursor<'a> {
     }
     pub fn point(&mut self) -> Result<String> {
         let b = self.bytes(33)?;
-        PublicKey::from_sec1_bytes(b).map_err(|_| anyhow!("invalid secp256k1 point"))?;
+        PublicKey::from_sec1_bytes(b).map_err(|_| {
+            if !matches!(b[0], 2 | 3) {
+                return anyhow!("Point of length 33 was invalid. Expected 33 compressed bytes or 65 uncompressed bytes");
+            }
+            let x = hex::encode(&b[1..]);
+            if b[1..].iter().all(|v| *v == 0) || x.as_str() >= "fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f" {
+                anyhow!("Point is not on curve")
+            } else {
+                anyhow!("Point is not on curve: Cannot find square root")
+            }
+        })?;
         Ok(hex::encode(b))
     }
 }
@@ -186,7 +196,7 @@ fn modern(op: u8, r: &mut Cursor<'_>) -> Result<Option<Envelope>> {
                 if zero(x) && zero(y) {
                     anyhow!("bad point: ZERO")
                 } else if x >= modulus || y >= modulus {
-                    anyhow!("bad point: x or y not FE")
+                    anyhow!("invalid affine point")
                 } else {
                     anyhow!("bad point: equation left != right")
                 }

@@ -1,5 +1,5 @@
 # Existing worker hosts the indexer and both read-only replay adapters.
-FROM node:24-bookworm-slim
+FROM node:24-bookworm-slim AS worker-base
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates python3 make g++ gosu && rm -rf /var/lib/apt/lists/*
 ARG TACIT_REVISION=7a917a8ec4dad72210351d80bcbf269073ac790d
 RUN git init /opt/tacit && git -C /opt/tacit remote add origin https://github.com/z0r0z/tacit.git && git -C /opt/tacit fetch --depth=1 origin ${TACIT_REVISION} && git -C /opt/tacit checkout --detach FETCH_HEAD && test "$(git -C /opt/tacit rev-parse HEAD)" = "${TACIT_REVISION}"
@@ -23,3 +23,17 @@ COPY runtime/pool-entrypoint.sh /app/pool-entrypoint.sh
 ENV TACIT_SOURCE_DIR=/opt/tacit NODE_ENV=production BTC_POOL_DB=/var/data/pool.db
 ENTRYPOINT ["sh","/app/pool-entrypoint.sh"]
 CMD ["node","/app/worker-supervisor.mjs"]
+
+# Explicit experiment target. BuildKit skips this toolchain on the default build.
+FROM rust:1.92-bookworm AS native-indexer
+WORKDIR /src
+COPY indexer/src/vendor ./indexer/src/vendor
+COPY indexer-rs/Cargo.toml indexer-rs/Cargo.lock ./indexer-rs/
+COPY indexer-rs/src ./indexer-rs/src
+RUN cargo build --locked --release --jobs 1 --manifest-path indexer-rs/Cargo.toml
+
+FROM worker-base AS rust-worker
+COPY --from=native-indexer /src/indexer-rs/target/release/tacitscan-indexer /app/tacitscan-indexer
+ENV INDEXER_IMPLEMENTATION=rust
+
+FROM worker-base AS production

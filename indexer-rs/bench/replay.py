@@ -23,7 +23,7 @@ prefix = "tacitbench_" + uuid.uuid4().hex[:12]
 template, work = prefix+"_template", prefix+"_run"
 def environment(db=None):
     url = admin.geturl() if db is None else urlunsplit(admin._replace(path="/"+db))
-    return {**os.environ, "DATABASE_URL": url, "PARITY_INDEXING_ENABLED": "true", "NETWORK": "mainnet"}
+    return {**os.environ, "DATABASE_URL": url, "PARITY_INDEXING_ENABLED": "true", "BITCOIN_NETWORK": "mainnet"}
 helper = ["node", str(HERE/"db.mjs")]
 def admin_cmd(*args):
     subprocess.run([*helper, *args], env=environment(), check=True)

@@ -29,7 +29,8 @@ const restarts = new Map();
 function launch(file, env = {}) {
   console.log(`[worker] starting ${file}`);
   const startedAt = Date.now();
-  const child = spawn(process.execPath, ['--enable-source-maps', file], {
+  const native = file === '/app/tacitscan-indexer';
+  const child = spawn(native ? file : process.execPath, native ? ['run', '/app/indexer/drizzle'] : ['--enable-source-maps', file], {
     stdio: 'inherit', detached: true, env: { ...process.env, ...env },
   });
   children.add(child);
@@ -73,4 +74,4 @@ process.env.BTC_POOL_REFERENCE_URL = 'http://127.0.0.1:8788';
 const replayDepth = String(Math.max(3, Number(process.env.CONFIRMATION_DEPTH || 3)));
 launch('/app/state-service.mjs', { CONFIRMATION_DEPTH: replayDepth, PORT: '8787', BIND_HOST: '127.0.0.1' });
 launch('/app/pool-service.mjs', { CONFIRMATION_DEPTH: replayDepth, PORT: '8788', BIND_HOST: '127.0.0.1' });
-launch('/app/indexer/dist/rollout.js');
+launch(process.env.INDEXER_IMPLEMENTATION === 'rust' ? '/app/tacitscan-indexer' : '/app/indexer/dist/rollout.js');

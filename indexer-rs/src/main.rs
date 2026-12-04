@@ -1,9 +1,14 @@
 mod abi;
+mod accepted;
 mod amm;
 mod decode;
 mod evm;
+mod gauges;
 mod handlers;
 mod legacy;
+mod readiness;
+mod reference;
+mod service;
 mod settlements;
 mod source;
 mod store;
@@ -53,13 +58,60 @@ fn inspect(tx: &Value) -> Result<Vec<Value>> {
         if i > 0 && !matches!(payload.first(), Some(0x6c..=0x6e)) {
             continue;
         }
-        rows.push(json!({"txid":tx["txid"],"input":i,"rawScript":s,"rawPayload":hex::encode(&payload),"result":decoded(&payload)}));
+        rows.push(json!({"txid":tx["txid"],"input":i,"rawScript":hex::encode(&script),"rawPayload":hex::encode(&payload),"result":decoded(&payload)}));
     }
     Ok(rows)
 }
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
+        Some("run") => service::run(
+            args.next()
+                .as_deref()
+                .map(Path::new)
+                .unwrap_or(Path::new("indexer/drizzle")),
+        )?,
+        Some("readiness") => {
+            let report = readiness::report(
+                &mut store::connect()?,
+                &mut source::Source::new()?,
+                0,
+                false,
+            )?;
+            println!("{report}");
+            if report["ready"] != true {
+                std::process::exit(1);
+            }
+        }
+        Some("repair-bitcoin") => {
+            let from = args.next().context("from height")?.parse()?;
+            let to = args.next().context("to height")?.parse()?;
+            service::bitcoin_repair(
+                &mut store::connect()?,
+                &mut source::Source::new()?,
+                from,
+                to,
+                args.next().as_deref() == Some("--apply"),
+            )?;
+        }
+        Some("repair-evm") => {
+            let chain = args.next().context("chain")?.parse()?;
+            let from = args.next().context("from height")?.parse()?;
+            service::evm_repair(chain, from, args.next().as_deref() == Some("--apply"))?;
+        }
+        Some("accepted") => {
+            let state = reference::Feed::new(&std::env::var("TACIT_REFERENCE_URL")?)?;
+            let pool = reference::Feed::new(&std::env::var("BTC_POOL_REFERENCE_URL")?)?;
+            accepted::batch(
+                &mut store::connect()?,
+                &source::Source::new()?.network,
+                &state,
+                &pool,
+            )?;
+        }
+        Some("references") => {
+            reference::references(&mut store::connect()?, &source::Source::new()?.network)?
+        }
         Some("jobs") => workers::run(
             &args.next().context("job name required")?,
             args.next().as_deref() == Some("--once"),
