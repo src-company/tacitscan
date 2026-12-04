@@ -107,8 +107,9 @@ export async function evaluateReadiness(timings: Timing[] = [], sample?:TargetSa
     (SELECT count(*)::text FROM protocol_events WHERE event_name='Unknown') AS evm_unknown,
     (SELECT count(*)::text FROM protocol_settlements WHERE decode_error IS NOT NULL OR authority='unconfirmed-calldata') AS settlements`);
   for(const [name,count] of Object.entries(counts[0]??{})) check(name,count==='0',`${count} unresolved records`);
+  // A full cycle takes several minutes. Match the site's 15-minute report window.
   const age=Date.now()-targetSample.sampledAt;
-  check('verification targets',age>=0 && age<180_000,`Finalized tips sampled at ${new Date(targetSample.sampledAt).toISOString()}`);
+  check('verification targets',age>=0 && age<900_000,`Finalized tips sampled at ${new Date(targetSample.sampledAt).toISOString()}`);
   return {ready:checks.every(c=>c.ready),sourceRevision:PROTOCOL_REVISION,decoderVersion:DECODER_VERSION,checkedAt:new Date().toISOString(),targets,checks};
 }
 export async function publishReadiness(referenceMs: number, sample?:TargetSample) {
