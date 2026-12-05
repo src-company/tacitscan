@@ -1,4 +1,4 @@
-# Rust indexer
+# Rust indexer experiment
 
 This branch implements the TacitScan indexer in Rust against the TypeScript baseline at `638a9e94536cc5ec990c92f9f4ed9f25f2c7a351`. The native process owns the writer lease, migrations, Bitcoin walker and mempool, EVM indexing and tracing, address enrichment, IPFS resolver, mint validators, accepted-state import, reference snapshots, readiness publication and historical repair. It uses the existing Postgres schema and pinned contract ABIs. The independent Tacit protocol state and shielded-pool services still run their pinned upstream implementations.
 
@@ -68,8 +68,8 @@ indexer-rs/target/release/tacitscan-indexer run indexer/drizzle
 
 `walk [STOP_HEIGHT]` and `evm CHAIN_ID [STOP_HEIGHT]` run the individual walkers. `jobs NAME --once` runs a background job batch, `references` refreshes snapshots, `accepted` processes an output-verdict batch, and `readiness` prints the report and exits nonzero when a check is pending. `repair-bitcoin FROM TO` and `repair-evm CHAIN_ID FROM` preview historical repairs and accept an explicit trailing `--apply`. `decode`, `inspect`, `replay` and `migrate` are also used by the reproduction commands.
 
-The default Render worker image runs the Rust indexer alongside both Node reference services. The supervisor can run the TypeScript indexer from the same image with `INDEXER_IMPLEMENTATION=node`. On Render, `/api/health` reports the active Rust writer's Git commit under `writer.revision` while its database lease is held.
+An optional Docker target packages the native binary alongside the existing reference services. Building `runtime/Dockerfile.worker` without a target selects the existing Node worker. The native executable and service entry point were run directly on Linux. The container build has not been verified on this machine.
 
 ```sh
-docker build -f runtime/Dockerfile.worker -t tacitscan-worker:rust .
+docker build --target rust-worker -f runtime/Dockerfile.worker -t tacitscan-worker:rust .
 ```
