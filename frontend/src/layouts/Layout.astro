@@ -32,8 +32,10 @@ const ldArray = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title}</title>
     <meta name="description" content={description} />
-    <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#12151a" />
+    <link rel="preload" href="/fonts/ibm-plex-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="icon" type="image/svg+xml" href="/tacit.svg" />
     <link rel="canonical" href={canonicalUrl} />
 
@@ -93,7 +95,7 @@ const ldArray = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
       <div class="row">
         <a href="/" class="brand">
           <svg class="logo" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
-            <circle cx="16" cy="16" r="13" fill="none" stroke="#1e2329" stroke-width="2.5" />
+            <circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" stroke-width="2.5" />
             <path
               d="M17.5 7L13 22.5Q13 25 18 24"
               fill="none"
@@ -123,7 +125,7 @@ const ldArray = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
     <footer class="site">
       <span class="footer-part">Block explorer for <a href="https://github.com/z0r0z/tacit" rel="noreferrer">Tacit</a></span>
       <span class="footer-sep" aria-hidden="true">·</span>
-      <span class="footer-part">data via <a href="https://drpc.org" rel="noreferrer">dRPC</a> + <a href="https://mempool.space" rel="noreferrer">mempool.space</a></span>
+      <span class="footer-part">data from Bitcoin (Tacit's node, <a href="https://mempool.space" rel="noreferrer">mempool.space</a>) and the Tacit indexer</span>
       <span class="footer-sep" aria-hidden="true">·</span>
       <span class="footer-part">open source on <a href="https://github.com/nerderlyne/tacitscan" rel="noreferrer">GitHub</a></span>
       <span class="footer-sep" aria-hidden="true">·</span>

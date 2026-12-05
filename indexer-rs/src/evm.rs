@@ -220,6 +220,10 @@ fn step(
         settlements::scan(
             rpc,
             h + 1..=end,
+            (
+                &prev,
+                anchor["hash"].as_str().context("missing window end hash")?,
+            ),
             pool,
             by_name("TacitPublicAmm"),
             &logs,

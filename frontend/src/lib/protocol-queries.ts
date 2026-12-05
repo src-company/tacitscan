@@ -12,7 +12,7 @@ export async function protocolRead<T>(read:()=>Promise<T>,fallback:T,allowPendin
   try {
     if (!allowPending && (process.env.PARITY_REQUIRE_READY ?? import.meta.env.PARITY_REQUIRE_READY) === 'true') {
       const [report] = await db.execute<{ready:boolean}>(sql`SELECT
-        (error IS NULL AND fetched_at>now()-interval '3 minutes'
+        (error IS NULL AND fetched_at>now()-interval '15 minutes'
         AND body->>'ready'='true' AND body->>'sourceRevision'=${PROTOCOL_REVISION}
         AND body->>'decoderVersion'=${String(DECODER_VERSION)}) AS ready
         FROM protocol_snapshots WHERE source='tacitscan' AND resource='readiness'`);
@@ -103,16 +103,26 @@ export async function protocolSettlements(chain:string,txid:string) {
     return [...await db.execute<Record<string,any>>(sql`SELECT * FROM protocol_settlements WHERE chain_id=${Number(chain)} AND txid=${txid} ORDER BY call_index`)];
   },[] as Record<string,any>[]);
 }
+// The published Tacit state, only while its block is on the indexed chain.
+const publishedState=()=>sql`published AS (
+  SELECT s.body AS checkpoint,s.fetched_at,s.error,s.body->>'epoch' AS epoch,(s.body->>'lastSeq')::bigint AS last_seq
+  FROM protocol_snapshots s JOIN blocks b ON b.network=${bitcoinNetwork} AND b.height=(s.body->>'height')::integer AND b.block_hash=s.body->>'hash'
+  WHERE s.source=${'tacit:'+bitcoinNetwork} AND s.resource='accepted-state')`;
+// Newest published version of each record of one kind. Epoch and sequence are single
+// values here, so protocol_state_changes_record_idx gives the order without a sort.
+const latestRecords=(kind:string)=>sql`(
+  SELECT DISTINCT ON (record_key) record_key,body,deleted FROM protocol_state_changes
+  WHERE source=${'tacit:'+bitcoinNetwork} AND epoch=(SELECT epoch FROM published) AND kind=${kind} AND seq<=(SELECT last_seq FROM published)
+  ORDER BY record_key,seq DESC
+) latest`;
 export async function canonicalRecords(kind:string,query='',offset=0) {
   return protocolRead(async()=>[...await db.execute<Record<string,any>>(sql`
-    SELECT * FROM (
-      SELECT DISTINCT ON (c.record_key) c.record_key,c.body,c.deleted,s.body AS checkpoint,s.fetched_at,s.error
-      FROM protocol_state_changes c JOIN protocol_snapshots s ON s.source=c.source AND s.resource='accepted-state' AND s.body->>'epoch'=c.epoch
-      JOIN blocks b ON b.network=${bitcoinNetwork} AND b.height=(s.body->>'height')::integer AND b.block_hash=s.body->>'hash'
-      WHERE c.source=${'tacit:'+bitcoinNetwork} AND c.kind=${kind} AND c.seq<=(s.body->>'lastSeq')::bigint
-      ORDER BY c.record_key,c.seq DESC
-    ) latest WHERE NOT deleted AND (${query}='' OR record_key ILIKE ${'%'+query.slice(0,128)+'%'} OR body::text ILIKE ${'%'+query.slice(0,128)+'%'})
-    ORDER BY record_key LIMIT 100 OFFSET ${offset}`)],[] as Record<string,any>[]);
+    WITH ${publishedState()}
+    SELECT page.record_key,page.body,page.deleted,p.checkpoint,p.fetched_at,p.error FROM (
+      SELECT * FROM ${latestRecords(kind)}
+      WHERE NOT deleted AND (${query}='' OR record_key ILIKE ${'%'+query.slice(0,128)+'%'} OR body::text ILIKE ${'%'+query.slice(0,128)+'%'})
+      ORDER BY record_key LIMIT 100 OFFSET ${offset}
+    ) page CROSS JOIN published p ORDER BY page.record_key`)],[] as Record<string,any>[]);
 }
 export async function acceptedPoolRecords(kind='notes',query='',offset=0) {
   return protocolRead(async()=>[...await db.execute<Record<string,any>>(sql`
@@ -164,7 +174,7 @@ export async function nullifierEntries(query='',offset=0) {
 export async function protocolReadiness() {
   const unavailable: ReportPublisher = { status: 'unavailable', lastPublishedAt: null };
   return protocolRead(async()=>{
-    const rows=await db.execute<Record<string,any>>(sql`SELECT body,fetched_at,error,fetched_at>now()-interval '3 minutes' AS fresh FROM protocol_snapshots WHERE source='tacitscan' AND resource='readiness'`);
+    const rows=await db.execute<Record<string,any>>(sql`SELECT body,fetched_at,error,fetched_at>now()-interval '15 minutes' AS fresh FROM protocol_snapshots WHERE source='tacitscan' AND resource='readiness'`);
     const row=rows[0];
     const matches=row?.body.sourceRevision===PROTOCOL_REVISION && row?.body.decoderVersion===DECODER_VERSION;
     const publisher = row && !row.body?.checkedAt ? unavailable : reportPublisher(row?.fetched_at ?? null);
@@ -173,13 +183,12 @@ export async function protocolReadiness() {
 }
 export async function virtualAssets(query='',offset=0) {
   return protocolRead(async()=>[...await db.execute<Record<string,any>>(sql`
-    WITH latest AS (
-      SELECT DISTINCT ON (c.record_key) c.body,c.deleted,s.body AS checkpoint,c.record_key
-      FROM protocol_state_changes c JOIN protocol_snapshots s ON s.source=c.source AND s.resource='accepted-state' AND s.body->>'epoch'=c.epoch
-      JOIN blocks b ON b.network=${bitcoinNetwork} AND b.height=(s.body->>'height')::integer AND b.block_hash=s.body->>'hash'
-      WHERE c.source=${'tacit:'+bitcoinNetwork} AND c.kind='pools' AND c.seq<=(s.body->>'lastSeq')::bigint ORDER BY c.record_key,c.seq DESC
-    ) SELECT body->>'lp_asset_id' AS asset_id,'bitcoin-lp' AS origin,body,checkpoint FROM latest
-      WHERE NOT deleted AND body ? 'lp_asset_id' AND (${query}='' OR body::text ILIKE ${'%'+query.slice(0,128)+'%'}) ORDER BY record_key LIMIT 100 OFFSET ${offset}`)],[] as Record<string,any>[]);
+    WITH ${publishedState()}
+    SELECT page.body->>'lp_asset_id' AS asset_id,'bitcoin-lp' AS origin,page.body,p.checkpoint FROM (
+      SELECT * FROM ${latestRecords('pools')}
+      WHERE NOT deleted AND body ? 'lp_asset_id' AND (${query}='' OR body::text ILIKE ${'%'+query.slice(0,128)+'%'})
+      ORDER BY record_key LIMIT 100 OFFSET ${offset}
+    ) page CROSS JOIN published p ORDER BY page.record_key`)],[] as Record<string,any>[]);
 }
 export async function collateralProgress(query='',offset=0) {
   return protocolRead(async()=>[...await db.execute<Record<string,any>>(sql`

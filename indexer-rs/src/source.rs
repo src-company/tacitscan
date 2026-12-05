@@ -1,5 +1,9 @@
+use crate::node_key::NodeKey;
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use reqwest::blocking::{Client, Response};
+use reqwest::{
+    Url,
+    blocking::{Client, Response},
+};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -25,6 +29,7 @@ type Quotas = Arc<Mutex<HashMap<(String, Option<String>), Instant>>>;
 pub struct Source {
     pub network: String,
     client: Client,
+    node: Option<(NodeKey, Client)>,
     rpcs: Vec<String>,
     esploras: Vec<(String, Option<String>)>,
     quotas: Quotas,
@@ -85,13 +90,34 @@ impl Source {
                 esploras.push((url, None));
             }
         }
-        let client = Client::builder()
-            .user_agent("tacitscan-indexer/0.1")
-            .timeout(Duration::from_secs(20))
-            .build()?;
+        let ethereum = env::var("RPC_ETH")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .or_else(|| env::var("EVM_RPC_URL_1").ok())
+            .unwrap_or_default();
+        let node_key = NodeKey::configured(
+            env::var("ESPLORA_URL").ok().as_deref(),
+            env::var("ESPLORA_KEY").ok().as_deref(),
+            &ethereum,
+        )?;
+        let client = || {
+            Client::builder()
+                .user_agent("tacitscan-indexer/0.1")
+                .timeout(Duration::from_secs(20))
+        };
+        let node = match node_key {
+            Some(key) => Some((
+                key,
+                client()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()?,
+            )),
+            None => None,
+        };
         Ok(Self {
             network,
-            client,
+            client: client().build()?,
+            node,
             rpcs,
             esploras,
             quotas: {
@@ -113,11 +139,21 @@ impl Source {
                 .is_some_and(|t| *t > Instant::now()),
             "upstream cooling down"
         );
-        let mut req = self.client.get(format!("{}{path}", endpoint.0));
+        let url =
+            Url::parse(&format!("{}{path}", endpoint.0)).context("Invalid Esplora endpoint")?;
+        let keyed = self
+            .node
+            .as_ref()
+            .and_then(|(key, client)| key.header(&url).map(|header| (client, header)));
+        let mut req = match keyed {
+            Some((client, key)) => client.get(url).header("x-tacit-key", key),
+            None => self.client.get(url),
+        };
         if let Some(key) = &endpoint.1 {
             req = req.header("api-key", key);
         }
         let resp = req.send().map_err(|e| e.without_url())?;
+        ensure!(!resp.status().is_redirection(), "Esplora redirect refused");
         if resp.status().as_u16() == 429 {
             let wait = resp
                 .headers()

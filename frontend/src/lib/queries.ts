@@ -1,4 +1,4 @@
-import { cached } from "./cache";
+import { cached, stale } from "./cache";
 import { TRANSFER_OPS } from "./protocol";
 const NETWORK = import.meta.env.PUBLIC_NETWORK ?? "mainnet";
 import { and, desc, eq, ilike, or, sql, inArray } from "drizzle-orm";
@@ -29,7 +29,31 @@ export async function getRecentEnvelopes(limit = 25) {
     query('mempool').orderBy(desc(schema.envelopes.firstSeenAt)).limit(limit),
     query('confirmed').orderBy(desc(schema.envelopes.blockHeight), desc(schema.envelopes.txIndex)).limit(limit),
   ]);
-  return [...mempool, ...confirmed].slice(0, limit);
+  return [...(await stillInMempool(mempool)), ...confirmed].slice(0, limit);
+}
+
+// A mempool row the indexer saw hours ago may since have been dropped or replaced: the indexer never hears of that,
+// so the row would read "pending" for ever. Rows older than an hour are checked against Tacit's own Bitcoin node and
+// left out when the node no longer has the transaction. When the node cannot be asked, the row stays.
+const NODE_API = () => (process.env.TACIT_NODE_API || "https://tacit-node-gw.onrender.com/btc/api").replace(/\/$/, "");
+const STALE_MEMPOOL_MS = 60 * 60_000;
+async function nodeKnows(txid: string): Promise<boolean> {
+  try {
+    return await cached(`node-has:${txid}`, 120_000, async () => {
+      const r = await fetch(`${NODE_API()}/tx/${txid}/status`, { signal: AbortSignal.timeout(2500), headers: { "user-agent": "tacitscan-frontend/0.1" } });
+      if (r.status === 404 || r.status === 400) return false;
+      if (!r.ok) throw new Error(`node ${r.status}`);
+      return true;
+    });
+  } catch {
+    return true;
+  }
+}
+async function stillInMempool<T extends { txid: string; firstSeenAt: Date | null }>(rows: T[]): Promise<T[]> {
+  const now = Date.now();
+  const keep = await Promise.all(rows.map((r) =>
+    r.firstSeenAt && now - new Date(r.firstSeenAt).getTime() > STALE_MEMPOOL_MS ? nodeKnows(r.txid) : Promise.resolve(true)));
+  return rows.filter((_, i) => keep[i]);
 }
 
 export async function getAssetsDirectory(opts: { limit?: number; offset?: number; q?: string } = {}) {
@@ -333,66 +357,65 @@ export async function getIndexerTipHeight(network: string): Promise<number | nul
   return row?.lastIndexedHeight ?? null;
 }
 
-// Paginated envelope feed for /activity. Mirrors getRecentEnvelopes'
-// sort (mempool first, then confirmed by descending height) but
-// supports limit/offset. Excludes orphaned rows.
+// Paginated envelope feed for /activity: mempool rows first, then confirmed by descending height. The two halves are
+// read apart (as on the home page) so the confirmed half walks the (network, block_height) or (opcode, block_height)
+// index instead of sorting the whole table: one sort over every envelope took most of a 25 s page load.
+const pageColumns = {
+  txid: schema.envelopes.txid,
+  opcode: schema.envelopes.opcode,
+  assetId: schema.envelopes.assetId,
+  blockHeight: schema.envelopes.blockHeight,
+  blockTime: schema.envelopes.blockTime,
+  chainStatus: schema.envelopes.chainStatus,
+  firstSeenAt: schema.envelopes.firstSeenAt,
+  n: schema.envelopes.n,
+  publicAmount: schema.envelopes.publicAmount,
+  ticker: schema.assets.ticker,
+  decimals: schema.assets.decimals,
+  payload: sql<Uint8Array | null>`CASE WHEN ${schema.envelopes.opcode} IN ('T_SWAP_VAR','T_LP_ADD','T_LP_REMOVE') THEN ${schema.envelopes.rawPayload} END`,
+};
 export async function getEnvelopesPage(opts: { limit?: number; offset?: number; opcode?: string | null } = {}) {
   const { limit = 50, offset = 0, opcode = null } = opts;
-  const statusWhere = and(eq(schema.envelopes.network, NETWORK), or(eq(schema.envelopes.chainStatus, "confirmed"), eq(schema.envelopes.chainStatus, "mempool")));
-  const where = opcode ? and(statusWhere, eq(schema.envelopes.opcode, opcode)) : statusWhere;
-  return db
-    .select({
-      txid: schema.envelopes.txid,
-      opcode: schema.envelopes.opcode,
-      assetId: schema.envelopes.assetId,
-      blockHeight: schema.envelopes.blockHeight,
-      blockTime: schema.envelopes.blockTime,
-      chainStatus: schema.envelopes.chainStatus,
-      firstSeenAt: schema.envelopes.firstSeenAt,
-      n: schema.envelopes.n,
-      publicAmount: schema.envelopes.publicAmount,
-      ticker: schema.assets.ticker,
-      decimals: schema.assets.decimals,
-      payload: sql<Uint8Array | null>`CASE WHEN ${schema.envelopes.opcode} IN ('T_SWAP_VAR','T_LP_ADD','T_LP_REMOVE') THEN ${schema.envelopes.rawPayload} END`,
-    })
-    .from(schema.envelopes)
-    .leftJoin(schema.assets, eq(schema.envelopes.assetId, schema.assets.assetId))
-    .where(where)
-    .orderBy(
-      sql`CASE WHEN ${schema.envelopes.chainStatus} = 'mempool' THEN 0 ELSE 1 END`,
-      desc(schema.envelopes.blockHeight),
-      desc(schema.envelopes.txIndex),
-      desc(schema.envelopes.firstSeenAt),
-    )
-    .limit(limit)
-    .offset(offset);
+  const scope = (status: string) => and(
+    eq(schema.envelopes.network, NETWORK),
+    eq(schema.envelopes.chainStatus, status),
+    opcode ? eq(schema.envelopes.opcode, opcode) : undefined,
+  );
+  const select = () => db.select(pageColumns).from(schema.envelopes).leftJoin(schema.assets, eq(schema.envelopes.assetId, schema.assets.assetId));
+  const mempool = await stillInMempool(
+    await select().where(scope("mempool")).orderBy(desc(schema.envelopes.firstSeenAt)).limit(500),
+  );
+  const head = mempool.slice(offset, offset + limit);
+  const need = limit - head.length;
+  if (need <= 0) return head;
+  const confirmed = await select()
+    .where(scope("confirmed"))
+    .orderBy(desc(schema.envelopes.blockHeight), desc(schema.envelopes.txIndex))
+    .limit(need)
+    .offset(Math.max(0, offset - mempool.length));
+  return [...head, ...confirmed];
+}
+
+// Per-opcode counts (and, summed, the total) for the activity filter chips, the page count and the home page.
+// Counting is a full scan of a large table, so it runs once, is kept for five minutes and is served stale while a
+// fresh count runs: no visitor waits on it after the first.
+export function getOpcodeCounts(): Promise<Record<string, number>> {
+  return stale(`opcode-counts:${NETWORK}`, 5 * 60_000, async () => {
+    const rows = await db.execute<{ opcode: string; c: number }>(sql`
+      SELECT opcode, COUNT(*)::int AS c FROM envelopes
+      WHERE network=${NETWORK} AND chain_status IN ('confirmed', 'mempool')
+      GROUP BY opcode
+      ORDER BY c DESC
+    `);
+    const out: Record<string, number> = {};
+    for (const r of rows) out[r.opcode] = r.c;
+    return out;
+  });
 }
 
 export async function getEnvelopesCount(opcode: string | null = null): Promise<number> {
-  const rows = opcode
-    ? await db.execute<{ c: number }>(sql`
-        SELECT COUNT(*)::int AS c FROM envelopes
-        WHERE network=${NETWORK} AND chain_status IN ('confirmed', 'mempool') AND opcode = ${opcode}
-      `)
-    : await db.execute<{ c: number }>(sql`
-        SELECT COUNT(*)::int AS c FROM envelopes
-        WHERE network=${NETWORK} AND chain_status IN ('confirmed', 'mempool')
-      `);
-  return rows[0]?.c ?? 0;
-}
-
-// Per-opcode counts so the filter chip row can show "(N)" next to each
-// option without firing one query per opcode.
-export async function getOpcodeCounts(): Promise<Record<string, number>> {
-  const rows = await db.execute<{ opcode: string; c: number }>(sql`
-    SELECT opcode, COUNT(*)::int AS c FROM envelopes
-    WHERE network=${NETWORK} AND chain_status IN ('confirmed', 'mempool')
-    GROUP BY opcode
-    ORDER BY c DESC
-  `);
-  const out: Record<string, number> = {};
-  for (const r of rows) out[r.opcode] = r.c;
-  return out;
+  const counts = await getOpcodeCounts();
+  return opcode ? counts[opcode] ?? 0 : Object.values(counts).reduce((s, c) => s + c, 0);
 }
 
 // Address-page queries. All keyed on an x-only pubkey hex (64 chars)

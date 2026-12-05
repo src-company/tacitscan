@@ -127,6 +127,8 @@ try{
       for(epoch of ['initial','replacement']){
         await drive(lang,'accepted',sql,async s=>(await verdicts(s)).every(r=>r.evidence?.epoch===epoch));
         const jobs=await verdicts(sql);
+        const [schedule]=await sql`SELECT bool_and(next_attempt_at=checked_at+interval '1 day') AS deferred FROM protocol_validation_jobs`;
+        assert.ok(schedule.deferred);
         assert.deepEqual(jobs.map(r=>r.status),epoch==='initial'?['accepted','rejected']:['rejected','accepted']);
         assert.ok(jobs.find(r=>r.status==='accepted').evidence.publicNoteNullifier);
         const outputs=await sql`SELECT txid,vout,commitment,validation_status FROM protocol_outputs ORDER BY vout`;

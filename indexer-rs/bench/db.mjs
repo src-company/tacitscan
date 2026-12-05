@@ -45,6 +45,10 @@ try {
       (SELECT count(*)::int FROM protocol_snapshots WHERE source='tacitscan' AND resource='readiness' AND body ? 'checks') AS reports
       FROM cursor WHERE network='mainnet'`;
     console.log(JSON.stringify(s));
+  } else if (mode === 'age-farm-snapshots') {
+    await sql`UPDATE protocol_snapshots SET fetched_at=now()-CASE resource
+      WHEN 'farm-health' THEN interval '10 minutes' ELSE interval '16 minutes' END
+      WHERE source='tacit:mainnet' AND resource IN ('farm-health','farm-program')`;
   } else if (mode === 'snapshot-dump') {
     const rows=await sql`SELECT source,resource,body,error FROM protocol_snapshots ORDER BY source,resource`;
     console.log(JSON.stringify(rows));

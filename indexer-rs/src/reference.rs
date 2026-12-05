@@ -2,7 +2,11 @@ use anyhow::{Context, Result, bail, ensure};
 use postgres::{Client, GenericClient};
 use reqwest::{Url, blocking::Client as Http};
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, io::Read, time::Duration};
+use std::{
+    collections::BTreeSet,
+    io::Read,
+    time::{Duration, Instant},
+};
 pub const REV: &str = "7a917a8ec4dad72210351d80bcbf269073ac790d";
 pub fn enabled(key: &str) -> bool {
     std::env::var(key).as_deref() == Ok("true")
@@ -27,21 +31,44 @@ impl Feed {
         if !params.is_empty() {
             url.query_pairs_mut().extend_pairs(params.iter().copied());
         }
+        let host = self
+            .origin
+            .split_once("://")
+            .map_or(self.origin.as_str(), |(_, host)| host);
         let mut req = self.client.get(url).header("accept", "application/json");
         if path.starts_with("/tacitscan/output/") {
             req = req.timeout(Duration::from_secs(120));
         }
+        let mut response = req.send().map_err(|e| {
+            let reason = if e.is_timeout() {
+                "timeout"
+            } else if e.is_connect() {
+                "connection failed"
+            } else {
+                "network error"
+            };
+            anyhow::anyhow!("Reference {host} unavailable ({reason})")
+        })?;
+        ensure!(
+            response.status().is_success(),
+            "reference HTTP {}",
+            response.status().as_u16()
+        );
+        ensure!(
+            !response
+                .headers()
+                .get("x-tacitscan-replay")
+                .is_some_and(|v| v == "retrying"),
+            "Canonical replay is retrying"
+        );
         let mut bytes = vec![];
-        req.send()
-            .and_then(|r| r.error_for_status())
-            .map_err(|e| e.without_url())?
-            .take(8_000_001)
-            .read_to_end(&mut bytes)?;
+        response.by_ref().take(8_000_001).read_to_end(&mut bytes)?;
         ensure!(bytes.len() <= 8_000_000, "reference response too large");
         let body: Value = serde_json::from_slice(&bytes)?;
+        ensure!(body.is_object(), "invalid reference response");
         ensure!(
-            body.is_object() && !truth(&body["error"]),
-            "invalid reference response"
+            !truth(&body["error"]),
+            "Reference {host} reported an error on {path}"
         );
         Ok(body)
     }
@@ -71,14 +98,20 @@ pub fn snapshot(db: &mut Client, src: &str, key: &str, work: Result<Value>) -> R
     }
     Ok(())
 }
-fn chain(db: &mut impl GenericClient, network: &str, h: i32, hash: &str) -> Result<()> {
+fn chain(
+    db: &mut impl GenericClient,
+    network: &str,
+    h: i32,
+    hash: &str,
+    mismatch: &str,
+) -> Result<()> {
     ensure!(
         db.query_opt(
             "SELECT 1 FROM blocks WHERE network=$1 AND height=$2 AND block_hash=$3",
             &[&network, &h, &hash]
         )?
         .is_some(),
-        "reference checkpoint differs from indexed chain"
+        "{mismatch}"
     );
     Ok(())
 }
@@ -91,66 +124,112 @@ fn prior(db: &mut Client, src: &str, key: &str) -> Result<Value> {
         .map(|r| r.get(0))
         .unwrap_or(Value::Null))
 }
-pub fn canonical(db: &mut Client, feed: &Feed, n: &str) -> Result<()> {
-    let s = feed.get("/tacitscan/status", &[])?;
+fn journal_sequence(value: &Value) -> Result<i64> {
+    if let Some(n) = value.as_u64() {
+        return Ok(i64::try_from(n)?);
+    }
+    let text = value.as_str().context("Invalid state sequence")?;
     ensure!(
-        s["network"] == n && s["sourceRevision"] == REV,
-        "canonical state identity mismatch"
+        !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()),
+        "Invalid state sequence"
     );
-    let epoch = s["epoch"].as_str().context("missing epoch")?;
-    let seq = s["lastSeq"].as_str().context("missing lastSeq")?;
-    let target = seq.parse::<i64>()?;
-    ensure!(target >= 0, "invalid target sequence");
+    Ok(text.parse()?)
+}
+
+pub fn canonical(db: &mut Client, feed: &Feed, n: &str) -> Result<()> {
+    let status = feed.get("/tacitscan/status", &[])?;
+    ensure!(
+        status["network"] == n && status["sourceRevision"] == REV,
+        "Canonical replay unavailable"
+    );
+    let epoch = status["epoch"]
+        .as_str()
+        .context("Missing canonical epoch")?;
+    let target = journal_sequence(&status["lastSeq"])?;
+    let height = i32::try_from(status["height"].as_i64().context("Invalid state height")?)?;
     let src = format!("tacit:{n}");
-    let old = prior(db, &src, "accepted-state")?;
-    let mut after = if old["epoch"] == epoch {
-        old["lastSeq"]
-            .as_str()
-            .context("invalid prior sequence")?
-            .parse::<i64>()?
-    } else {
-        0
-    };
+    let staged = db.query_one(
+        "SELECT coalesce(max(seq),0),
+                (SELECT body->>'epoch' FROM protocol_snapshots WHERE source=$1 AND resource='accepted-state')
+         FROM protocol_state_changes WHERE source=$1 AND epoch=$2 AND seq<=$3",
+        &[&src,&epoch,&target])?;
+    let mut after: i64 = staged.get(0);
+    let initial_epoch: Option<String> = staged.get(1);
+    let deadline = Instant::now() + Duration::from_secs(10);
     while after < target {
         let page = feed.get(
             "/tacitscan/changes",
-            &[("epoch", epoch), ("after", &after.to_string()), ("at", seq)],
+            &[
+                ("epoch", epoch),
+                ("after", &after.to_string()),
+                ("at", &target.to_string()),
+            ],
         )?;
+        let rows = page["rows"]
+            .as_array()
+            .context("Invalid canonical journal page")?;
         ensure!(
-            page["epoch"] == epoch && page["sourceRevision"] == REV,
-            "epoch changed during import"
+            page["epoch"] == epoch && page["sourceRevision"] == REV && rows.len() <= 1000,
+            "Invalid canonical journal page"
         );
-        let mut t = db.transaction()?;
-        let rows = page["rows"].as_array().context("missing state changes")?;
-        ensure!(!rows.is_empty(), "state pagination stalled");
-        for r in rows {
-            let next = r["seq"].as_str().context("invalid seq")?.parse::<i64>()?;
-            ensure!(next > after && next <= target, "invalid state sequence");
+        ensure!(!rows.is_empty(), "State pagination stalled");
+        for row in rows {
+            let next = journal_sequence(&row["seq"])?;
+            ensure!(next > after && next <= target, "Invalid state sequence");
             after = next;
-            t.execute("INSERT INTO protocol_state_changes(source,epoch,seq,kind,record_key,body,deleted) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING",&[&src,&epoch,&next,&r["kind"].as_str(),&r["record_key"].as_str(),&r["body"],&(r["deleted"]==true)])?;
         }
-        t.commit()?;
+        db.execute(
+            "INSERT INTO protocol_state_changes(source,epoch,seq,kind,record_key,body,deleted)
+             SELECT $1,$2,r.seq,r.kind,r.record_key,r.body,r.deleted FROM jsonb_to_recordset($3::jsonb)
+             AS r(seq bigint,kind text,record_key text,body jsonb,deleted boolean) ON CONFLICT DO NOTHING",
+            &[&src,&epoch,&page["rows"]])?;
+        ensure!(
+            after == target || Instant::now() < deadline,
+            "Importing canonical state: journal sequence {after} of {target}"
+        );
     }
     ensure!(
         feed.get("/tacitscan/status", &[])?["epoch"] == epoch,
-        "state reorganized during import"
+        "State reorganized during import"
     );
     let mut t = db.transaction()?;
     t.query_one("SELECT pg_advisory_xact_lock(hashtext($1),81420)", &[&n])?;
     chain(
         &mut t,
         n,
-        i32::try_from(s["height"].as_i64().context("invalid height")?)?,
-        s["hash"].as_str().context("checkpoint hash")?,
+        height,
+        status["hash"].as_str().context("Missing checkpoint hash")?,
+        "Canonical state checkpoint differs from local chain",
     )?;
-    let mut evidence = s.clone();
+    let current = t.query_opt(
+        "SELECT body->>'epoch', (body->>'lastSeq')::bigint, (body->>'height')::int
+         FROM protocol_snapshots WHERE source=$1 AND resource='accepted-state'",
+        &[&src],
+    )?;
+    let previous = current.as_ref().and_then(|r| r.get::<_, Option<String>>(0));
+    if previous.as_deref() == Some(epoch) {
+        let row = current.context("Missing current checkpoint")?;
+        if row.get::<_, Option<i64>>(1).is_some_and(|s| s > target)
+            || row.get::<_, Option<i32>>(2).is_some_and(|h| h > height)
+        {
+            return Ok(());
+        }
+    } else {
+        ensure!(
+            previous == initial_epoch,
+            "Another epoch was published during import"
+        );
+    }
+    let mut evidence = status;
     evidence["source"] = json!(feed.origin);
     evidence["provenance"] = json!("pinned-upstream-replay");
     publish(&mut t, &src, "accepted-state", &evidence)?;
-    t.execute(
-        "DELETE FROM protocol_state_changes WHERE source=$1 AND epoch<>$2",
-        &[&src, &epoch],
-    )?;
+    if let Some(old) = previous.filter(|old| Some(old.as_str()) != evidence["epoch"].as_str()) {
+        t.execute(
+            "DELETE FROM protocol_state_changes WHERE source=$1 AND epoch=$2",
+            &[&src, &old],
+        )?;
+    }
     t.commit()?;
     Ok(())
 }
@@ -168,7 +247,13 @@ pub fn pool(db: &mut Client, feed: &Feed, n: &str) -> Result<()> {
     let path = format!("/btc-pool/root/{height}");
     let anchor = feed.get(&path, &[])?;
     let hash = anchor["blockHash"].as_str().context("pool checkpoint")?;
-    chain(db, n, height, hash)?;
+    chain(
+        db,
+        n,
+        height,
+        hash,
+        "Pool checkpoint is not on the locally indexed chain",
+    )?;
     let src = format!("btc-pool:{n}");
     if prior(db, &src, "accepted-records")?["blockHash"] == hash {
         db.execute("UPDATE protocol_snapshots SET fetched_at=now(),error=NULL WHERE source=$1 AND resource='accepted-records'",&[&src])?;
@@ -227,7 +312,7 @@ pub fn pool(db: &mut Client, feed: &Feed, n: &str) -> Result<()> {
         let evidence = json!({"generation":generation,"network":n,"height":height,"blockHash":hash,"root":anchor["root"],"counts":counts,"startHeight":s["startHeight"],"confirmations":s["confirmations"],"source":feed.origin,"sourceRevision":REV,"proofSystem":s["proofSystem"],"vkHash":s["vkHash"],"provenance":"pinned-upstream-replay"});
         let mut t = db.transaction()?;
         t.query_one("SELECT pg_advisory_xact_lock(hashtext($1),81420)", &[&n])?;
-        chain(&mut t, n, height, hash)?;
+        chain(&mut t, n, height, hash, "Local chain changed during import")?;
         publish(&mut t, &src, "accepted-records", &evidence)?;
         t.execute("UPDATE protocol_envelopes e SET validation_status=CASE WHEN (r.body->>'accepted')::integer=1 THEN 'pool-accepted' ELSE 'pool-rejected' END,validation_evidence=$3::jsonb||jsonb_build_object('reason',r.body->'reason') FROM protocol_reference_records r WHERE r.source=$1 AND r.generation=$2 AND r.kind='envelopes' AND e.network=$4 AND e.txid=r.body->>'txid' AND e.input_index=(r.body->>'vin')::integer AND e.block_height=r.block_height AND e.block_hash=r.body->>'block_hash' AND e.chain_status='confirmed'",&[&src,&generation,&evidence,&n])?;
         t.execute(
@@ -304,10 +389,7 @@ pub fn references(db: &mut Client, n: &str) -> Result<()> {
                 ("accepted-state", canonical(db, &feed, n))
             };
             if let Err(e) = result {
-                db.execute(
-                    "UPDATE protocol_snapshots SET error=$1 WHERE source=$2 AND resource=$3",
-                    &[&e.to_string(), &src, &key],
-                )?;
+                snapshot(db, &src, key, Err(e))?;
             }
         }
         if is_pool {

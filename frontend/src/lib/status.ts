@@ -1,5 +1,6 @@
 export const INDEX_RECENT_MS = 5 * 60_000;
-export const REPORT_RECENT_MS = 3 * 60_000;
+// A full reference cycle (refresh, then readiness) takes several minutes; a shorter window marks every report stale.
+export const REPORT_RECENT_MS = 15 * 60_000;
 
 const PUBLICATION_INTERVAL_LIMIT_MS = 15 * 60_000;
 
@@ -27,6 +28,11 @@ export type Checkpoint = {
   failed: boolean;
   limited: boolean;
 };
+
+export function bitcoinIndexHealthy(height: number, lagSeconds: number, tip: number | null, depth: number): boolean {
+  const atTarget = tip !== null && tip >= height && Number.isSafeInteger(depth) && depth >= 0 && tip - height <= depth;
+  return atTarget || lagSeconds * 1000 < INDEX_RECENT_MS;
+}
 
 export function bitcoinStatus(height: number | null, updatedAt: Date | null, tip: number | null, now: number): StatusLabel {
   if (height === null || !updatedAt) return { text: "Bitcoin index unavailable", tone: "unknown" };

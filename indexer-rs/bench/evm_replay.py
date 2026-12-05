@@ -66,13 +66,14 @@ try:
                 trace['calls'].append({k:v for k,v in call.items() if k!='contract'} |
                                       {'type':'CALL','to':deployed[call['contract']]})
         forked=False
+        broken_parent=False
         fork_oracle=None
         def answer(method,p):
             if method=='eth_chainId':return hex(chain)
             if method=='eth_blockNumber':return hex(end+12)
             if method=='eth_getBlockByNumber':
                 n=int(p[0],16)
-                return dict(number=hex(n),hash=h('replacement') if forked and n==end else h(n),transactions=[txid] if n==end and not forked else [])
+                return dict(number=hex(n),parentHash=h("broken") if broken_parent and n==end else h(n-1),hash=h('replacement') if forked and n==end else h(n),transactions=[txid] if n==end and not forked else [])
             if method=='eth_getLogs':return [] if forked else [l for l in logs if l['address'] in p[0]['address']]
             if method=='debug_traceBlockByNumber':return [dict(txHash=txid,result=trace)] if int(p[0],16)==end and not forked else []
             if method=='eth_getTransactionByHash':return dict(to=pool,input=calldata,blockHash=h(end))
@@ -87,6 +88,27 @@ try:
             try:
                 settings={**env(db),'EVM_RPC_URL_'+str(chain):'http://127.0.0.1:'+str(server.server_port)}
                 command([*helper,'seed-evm',str(chain),str(end-2),h(end-2),'--anchor'],settings)
+                if i==0 and chain==1:
+                    broken_parent=True
+                    with tempfile.TemporaryFile() as log:
+                        rejected=subprocess.Popen([*(helper if lang=='node' else [str(RUST)]),'evm',str(chain),str(end)],
+                                                  env=settings,stdout=log,stderr=log)
+                        try:
+                            deadline=time.monotonic()+20
+                            while True:
+                                failed={r['table']:r['rows'] for r in map(json.loads,command([*helper,'dump-evm'],settings).splitlines())}
+                                cursor=failed['protocol_cursors'][0]
+                                if cursor.get('error')=='Block changed during trace discovery':break
+                                if time.monotonic()>=deadline:
+                                    log.seek(0)
+                                    raise AssertionError((cursor,log.read().decode()[-500:]))
+                                time.sleep(.1)
+                            assert int(cursor['height'])==end-2
+                            assert not failed['protocol_events'] and not failed['protocol_settlements']
+                        finally:
+                            if rejected.poll() is None:rejected.terminate()
+                            rejected.wait(timeout=10)
+                    broken_parent=False
                 with tempfile.TemporaryFile() as log:
                     started=time.perf_counter()
                     process=subprocess.Popen([*(helper if lang=='node' else [str(RUST)]),'evm',str(chain),str(end)],

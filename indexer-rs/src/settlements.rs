@@ -173,6 +173,7 @@ fn candidates(input: &str) -> Result<Vec<(Value, Value)>> {
 pub fn scan(
     rpc: &mut Rpc,
     range: std::ops::RangeInclusive<i64>,
+    bounds: (&str, &str),
     pool: &str,
     amm: Option<&str>,
     logs: &[Value],
@@ -193,8 +194,18 @@ pub fn scan(
         );
     }
     if require {
+        let end = *range.end();
+        let mut parent = bounds.0.to_owned();
         for h in range {
             let block = rpc.block(h)?;
+            ensure!(
+                block["parentHash"] == parent && (h != end || block["hash"] == bounds.1),
+                "Block changed during trace discovery"
+            );
+            parent = block["hash"]
+                .as_str()
+                .context("missing block hash")?
+                .to_owned();
             let txs = block["transactions"]
                 .as_array()
                 .context("block transactions")?;
@@ -219,10 +230,6 @@ pub fn scan(
                     traces.insert(id.into(), trace.clone());
                 }
             }
-            ensure!(
-                rpc.block(h)?["hash"] == block["hash"],
-                "block changed during trace discovery"
-            );
         }
     }
     let mut out = vec![];

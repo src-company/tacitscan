@@ -7,7 +7,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use postgres::Client;
 use serde_json::{Value, json};
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime};
 
 struct Report {
     checks: Vec<Value>,
@@ -25,13 +25,14 @@ impl Report {
         v
     }
 }
-pub fn report(
-    db: &mut Client,
-    source: &mut Source,
-    reference_ms: u64,
-    publish: bool,
-) -> Result<Value> {
-    let start_time = Instant::now();
+pub struct TargetSample {
+    sampled_at: SystemTime,
+    report: Report,
+    targets: Value,
+    ordered: Vec<(String, i32, i64, i64)>,
+}
+pub fn sample_targets(source: &mut Source) -> Result<TargetSample> {
+    let sampled_at = SystemTime::now();
     let mut r = Report {
         checks: vec![],
         timings: vec![],
@@ -97,6 +98,31 @@ pub fn report(
             ),
         }
     }
+    Ok(TargetSample {
+        sampled_at,
+        report: r,
+        targets,
+        ordered,
+    })
+}
+
+pub fn report(
+    db: &mut Client,
+    source: &mut Source,
+    sample: TargetSample,
+    reference_ms: u64,
+    publish: bool,
+) -> Result<Value> {
+    let start_time = Instant::now();
+    let TargetSample {
+        sampled_at,
+        report: mut r,
+        targets,
+        ordered,
+    } = sample;
+    let network = source.network.clone();
+    let btc = format!("bitcoin:{network}");
+    let start = setting("START_HEIGHT", 860000, 0)?;
     for (src, chain, from, target) in ordered {
         let covered=r.timed(&format!("db.coverage.{src}"),||Ok(db.query_one("WITH windows AS (SELECT greatest(first_height,$1) AS lo,least(last_height,$2) AS hi FROM protocol_scan_windows WHERE source=$3 AND revision=$4 AND decoder_version=2 AND ($5 OR traced) AND last_height>=$1 AND first_height<=$2), boundaries AS (SELECT lo,hi,max(hi) OVER(ORDER BY lo,hi ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS previous FROM windows) SELECT CASE WHEN count(*)=0 OR min(lo)>$1 OR bool_or(lo>coalesce(previous,$1-1)+1) THEN NULL ELSE max(hi) END FROM boundaries",&[&from,&target,&src,&REV,&(chain==0)])?.get::<_,Option<i64>>(0)))?;
         let cursor = r.timed(&format!("db.cursor.{src}"), || {
@@ -149,7 +175,7 @@ pub fn report(
         ("evm:8453".into(), "state", 8453),
         ("evm:4663".into(), "state", 4663),
     ] {
-        let row=r.timed(&format!("db.snapshot.{src}.{resource}"),||Ok(db.query_opt("SELECT body,error,fetched_at>now()-interval '3 minutes' FROM protocol_snapshots WHERE source=$1 AND resource=$2",&[&src,&resource])?))?;
+        let row=r.timed(&format!("db.snapshot.{src}.{resource}"),||Ok(db.query_opt("SELECT body,error,fetched_at>now()-interval '15 minutes' FROM protocol_snapshots WHERE source=$1 AND resource=$2",&[&src,&resource])?))?;
         let Some(row) = row else {
             r.check(&format!("{src} {resource}"), false, "No published state");
             continue;
@@ -179,7 +205,7 @@ pub fn report(
             })
             .unwrap_or(false)
         };
-        if chain == 0 {
+        if chain == 0 && !body["height"].is_null() {
             let first = body["start"].as_i64().or(body["startHeight"].as_i64());
             r.check(
                 &format!("{src} replay start"),
@@ -246,7 +272,7 @@ pub fn report(
         } else {
             format!("tacit:{network}")
         };
-        let row=r.timed(&format!("db.reference.{resource}"),||Ok(db.query_opt("SELECT (fetched_at>now()-interval '3 minutes' AND coalesce(body->>'stale','false')<>'true'),error FROM protocol_snapshots WHERE source=$1 AND resource=$2",&[&src,&resource])?))?;
+        let row=r.timed(&format!("db.reference.{resource}"),||Ok(db.query_opt("SELECT (fetched_at>now()-interval '15 minutes' AND coalesce(body->>'stale','false')<>'true'),error FROM protocol_snapshots WHERE source=$1 AND resource=$2",&[&src,&resource])?))?;
         let fresh = row.as_ref().is_some_and(|r| r.get(0));
         let err = row.and_then(|r| r.get::<_, Option<String>>(1));
         r.check(
@@ -276,8 +302,22 @@ pub fn report(
         let n: i64 = row.get(i);
         r.check(name, n == 0, format!("{n} unresolved records"));
     }
-    let body = json!({"ready":r.checks.iter().all(|v|v["ready"]==true),"sourceRevision":REV,"decoderVersion":2,"checkedAt":reference::stamp(db)?,"targets":targets,"checks":r.checks,"timings":{"referenceMs":reference_ms,"evaluationMs":start_time.elapsed().as_millis() as u64,"operations":r.timings}});
+    let sampled_iso: String = db
+        .query_one(
+            r#"SELECT to_char($1::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')"#,
+            &[&sampled_at],
+        )?
+        .get(0);
+    r.check(
+        "verification targets",
+        sampled_at
+            .elapsed()
+            .is_ok_and(|d| d < Duration::from_secs(900)),
+        format!("Finalized tips sampled at {sampled_iso}"),
+    );
+    let mut body = json!({"ready":r.checks.iter().all(|v|v["ready"]==true),"sourceRevision":REV,"decoderVersion":2,"checkedAt":reference::stamp(db)?,"targets":targets,"checks":r.checks});
     if publish {
+        body["timings"] = json!({"referenceMs":reference_ms,"evaluationMs":start_time.elapsed().as_millis() as u64,"operations":r.timings});
         reference::publish(db, "tacitscan", "readiness", &body).context("publish readiness")?;
     }
     Ok(body)

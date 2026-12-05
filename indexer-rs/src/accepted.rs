@@ -71,7 +71,13 @@ fn bridge(db: &mut Client, n: &str) -> Result<()> {
     }
     Ok(())
 }
-pub fn batch(db: &mut Client, n: &str, state: &Feed, pool: &Feed) -> Result<usize> {
+pub fn batch(
+    db: &mut Client,
+    n: &str,
+    state: &Feed,
+    pool: &Feed,
+    validated_epoch: &mut Option<String>,
+) -> Result<usize> {
     let status = state.get("/tacitscan/status", &[])?;
     ensure!(
         status["network"] == n && status["sourceRevision"] == REV,
@@ -79,10 +85,13 @@ pub fn batch(db: &mut Client, n: &str, state: &Feed, pool: &Feed) -> Result<usiz
     );
     let epoch = status["epoch"].as_str().context("canonical state epoch")?;
     let h = i32::try_from(status["height"].as_i64().context("state height")?)?;
-    let mut t = db.transaction()?;
-    t.execute("UPDATE protocol_outputs SET validation_status='unchecked' WHERE network=$1 AND EXISTS(SELECT 1 FROM protocol_validation_jobs j WHERE j.network=protocol_outputs.network AND j.txid=protocol_outputs.txid AND j.vout=protocol_outputs.vout AND j.evidence->>'epoch'<>$2)",&[&n,&epoch])?;
-    t.execute("UPDATE protocol_validation_jobs SET status='pending',evidence=NULL,next_attempt_at=now() WHERE network=$1 AND evidence->>'epoch'<>$2",&[&n,&epoch])?;
-    t.commit()?;
+    if validated_epoch.as_deref() != Some(epoch) {
+        let mut t = db.transaction()?;
+        t.execute("UPDATE protocol_outputs SET validation_status='unchecked' WHERE network=$1 AND EXISTS(SELECT 1 FROM protocol_validation_jobs j WHERE j.network=protocol_outputs.network AND j.txid=protocol_outputs.txid AND j.vout=protocol_outputs.vout AND j.evidence->>'epoch'<>$2)",&[&n,&epoch])?;
+        t.execute("UPDATE protocol_validation_jobs SET status='pending',evidence=NULL,next_attempt_at=now() WHERE network=$1 AND evidence->>'epoch'<>$2",&[&n,&epoch])?;
+        t.commit()?;
+        *validated_epoch = Some(epoch.to_owned());
+    }
     let rows=db.query("SELECT txid,vout,block_height,block_hash FROM protocol_validation_jobs WHERE network=$1 AND (status='pending' OR checked_at<now()-interval '1 day') AND next_attempt_at<=now() AND block_height<=$2 ORDER BY next_attempt_at,block_height,txid,vout LIMIT 50",&[&n,&h])?;
     for r in &rows {
         let id: &str = r.get(0);
@@ -135,7 +144,7 @@ pub fn batch(db: &mut Client, n: &str, state: &Feed, pool: &Feed) -> Result<usiz
             v["stateHeight"] = json!(h);
             v["checkedAt"] = json!(stamp(db)?);
             let mut t = db.transaction()?;
-            if t.execute("UPDATE protocol_validation_jobs SET status=$1,evidence=$2,checked_at=now(),last_error=NULL WHERE network=$3 AND txid=$4 AND vout=$5 AND block_hash=$6",&[&v["decision"].as_str(),&v,&n,&id,&ix,&bh])?>0{
+            if t.execute("UPDATE protocol_validation_jobs SET status=$1,evidence=$2,checked_at=now(),next_attempt_at=now()+interval '1 day',last_error=NULL WHERE network=$3 AND txid=$4 AND vout=$5 AND block_hash=$6",&[&v["decision"].as_str(),&v,&n,&id,&ix,&bh])?>0{
                 if let Some(c)=commitment{t.execute("INSERT INTO protocol_outputs(network,txid,vout,asset_id,commitment,block_height,block_hash,validation_status) VALUES($1,$2,$3,$4,$5,$6,$7,'accepted') ON CONFLICT(network,txid,vout) DO UPDATE SET asset_id=EXCLUDED.asset_id,commitment=EXCLUDED.commitment,block_height=EXCLUDED.block_height,block_hash=EXCLUDED.block_hash,validation_status='accepted'",&[&n,&id,&ix,&v["note"]["asset"].as_str(),&c,&height,&bh])?;}
                 else{t.execute("UPDATE protocol_outputs SET validation_status='rejected' WHERE network=$1 AND txid=$2 AND vout=$3 AND block_hash=$4",&[&n,&id,&ix,&bh])?;}
             }

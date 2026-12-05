@@ -2,41 +2,41 @@
   "samples": {
     "node": [
       {
-        "wall_s": 9.31162559997756,
-        "peak_sampled_pss_mib": 340.5859375
+        "wall_s": 9.961476192926057,
+        "peak_sampled_pss_mib": 310.7119140625
       },
       {
-        "wall_s": 9.228938348940574,
-        "peak_sampled_pss_mib": 353.0537109375
+        "wall_s": 9.738445247057825,
+        "peak_sampled_pss_mib": 328.587890625
       },
       {
-        "wall_s": 9.228831029031426,
-        "peak_sampled_pss_mib": 328.439453125
+        "wall_s": 10.199566970928572,
+        "peak_sampled_pss_mib": 338.38671875
       }
     ],
     "rust": [
       {
-        "wall_s": 5.4759086719714105,
-        "peak_sampled_pss_mib": 162.228515625
+        "wall_s": 5.5394005390116945,
+        "peak_sampled_pss_mib": 142.7119140625
       },
       {
-        "wall_s": 5.38465808192268,
-        "peak_sampled_pss_mib": 163.0234375
+        "wall_s": 5.3693812020355836,
+        "peak_sampled_pss_mib": 163.205078125
       },
       {
-        "wall_s": 5.398689364083111,
-        "peak_sampled_pss_mib": 163.25
+        "wall_s": 5.45255150704179,
+        "peak_sampled_pss_mib": 162.158203125
       }
     ]
   },
   "medians": {
     "node": {
-      "wall_s": 9.228938348940574,
-      "peak_sampled_pss_mib": 340.5859375
+      "wall_s": 9.961476192926057,
+      "peak_sampled_pss_mib": 328.587890625
     },
     "rust": {
-      "wall_s": 5.398689364083111,
-      "peak_sampled_pss_mib": 163.0234375
+      "wall_s": 5.45255150704179,
+      "peak_sampled_pss_mib": 162.158203125
     }
   }
 }

@@ -279,8 +279,9 @@ pub fn run(dir: &Path) -> Result<()> {
             let mut db = store::connect()?;
             let state = feed("TACIT_REFERENCE")?;
             let pool = feed("BTC_POOL_REFERENCE")?;
+            let mut validated_epoch = None;
             loop {
-                let count = accepted::batch(&mut db, &n, &state, &pool)?;
+                let count = accepted::batch(&mut db, &n, &state, &pool, &mut validated_epoch)?;
                 thread::sleep(Duration::from_millis(if count == 0 { 15000 } else { 500 }));
             }
         });
@@ -293,10 +294,12 @@ pub fn run(dir: &Path) -> Result<()> {
             loop {
                 let start = Instant::now();
                 if let Err(e) = (|| -> Result<Value> {
+                    let sample = readiness::sample_targets(&mut source)?;
                     reference::references(&mut db, &n)?;
                     readiness::report(
                         &mut db,
                         &mut source,
+                        sample,
                         start.elapsed().as_millis() as u64,
                         true,
                     )

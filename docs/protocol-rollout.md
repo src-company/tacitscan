@@ -225,7 +225,8 @@ running the explorer elsewhere; the adapters are not public hosted APIs.
    tree and public-token supply reconciliations pass. `/protocol` displays the published report;
    `/api/protocol?view=readiness` returns 503 when absent, stale or failing.
    Its `data.publisher` field gives the last publication time and marks the publisher overdue at 15 minutes.
-   Protocol verification still requires a report less than three minutes old. The readiness snapshot in
+   Protocol verification requires a report less than 15 minutes old, with chain tips sampled less than
+   15 minutes before it was published. The readiness snapshot in
    `/api/protocol?view=status` includes the reference refresh duration, readiness evaluation duration and
    per-query and RPC timings in milliseconds. Worker logs also include failed operations and the final database write.
    The gate does **not** substitute for migration/regression verification.

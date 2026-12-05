@@ -1,7 +1,7 @@
 ---
 import { cached } from "../lib/cache";
 import Layout from "../layouts/Layout.astro";
-import { getRecentEnvelopes, getCursor, getDuplicateTickers, getRecentBlocks } from "../lib/queries";
+import { getRecentEnvelopes, getCursor, getDuplicateTickers, getRecentBlocks, getEnvelopesCount } from "../lib/queries";
 import { sql, desc, eq } from "drizzle-orm";
 import { db, schema } from "../db";
 import { shortHex, relativeTime, formatAmount, describeBadge, displayAssetName } from "../lib/format";
@@ -9,33 +9,36 @@ import { fetchChainTip, lagToHuman } from "../lib/tip";
 import AssetThumb from "../components/AssetThumb.astro";
 import AssetMark from "../components/AssetMark.astro";
 import { withAmmLines } from "../lib/amm-view";
+import SearchBar from "../components/SearchBar.astro";
+import { liveTip, liveBitcoinPools, liveFarm, tacNumber, duration } from "../lib/live";
 
 const network = import.meta.env.PUBLIC_NETWORK ?? "mainnet";
 
 const [recent, cursor, statsRow, recentAssets, tip, duplicates, recentBlocks] = await cached(`homepage:${network}`, 10000, () => Promise.all([
   getRecentEnvelopes(10),
   getCursor(network),
-  db.execute<{ assets: number; envelopes: number; cetch: number; t_petch: number }>(sql`
+  // The envelope total comes from the shared, cached opcode counts: counting the table here took seconds a load.
+  Promise.all([db.execute<{ assets: number; cetch: number; t_petch: number }>(sql`
     SELECT
       (SELECT COUNT(*) FROM assets WHERE network = ${network})::int AS assets,
-      (SELECT COUNT(*) FROM envelopes WHERE network = ${network})::int AS envelopes,
       (SELECT COUNT(*) FROM assets WHERE network = ${network} AND kind = 'cetch')::int AS cetch,
       (SELECT COUNT(*) FROM assets WHERE network = ${network} AND kind = 't_petch')::int AS t_petch
-  `),
+  `), getEnvelopesCount()]).then(([rows, envelopes]) => rows.map((r) => ({ ...r, envelopes }))),
   db
     .select()
     .from(schema.assets)
     .where(eq(schema.assets.network, network))
     .orderBy(desc(schema.assets.etchHeight))
     .limit(10),
-  fetchChainTip(),
+  liveTip().then((n) => n ?? fetchChainTip()),
   getDuplicateTickers(network),
   getRecentBlocks(network, 10),
 ]));
 
 const s = statsRow[0] ?? { assets: 0, envelopes: 0, cetch: 0, t_petch: 0 };
 
-const latest = await withAmmLines(recent, network);
+const [latest, livePools, farm] = await Promise.all([withAmmLines(recent, network), liveBitcoinPools(network), liveFarm(network)]);
+const n = (v: number | null | undefined) => (v == null ? "—" : v.toLocaleString("en-US"));
 const lag = tip !== null && cursor ? Math.max(0, tip - cursor.lastIndexedHeight) : null;
 const syncState =
   lag === null ? "unknown" : lag <= 5 ? "synced" : lag <= 100 ? "behind" : "far-behind";
@@ -63,83 +66,45 @@ const homeJsonLd = [
   title="tacitscan — Tacit block explorer"
   description="Block explorer for Tacit, the confidential token meta-protocol on Bitcoin. Browse confidential token etches, transfers, fair-launch mints, and burns."
   jsonLd={homeJsonLd}
+  showHeaderSearch={false}
 >
-  {
-    cursor && (
-      <div class={`sync-banner sync-${syncState}`}>
-        <span class="sync-dot" />
-        <span class="sync-text">
-          {syncState === "synced" && (
-            <>
-              <strong>Synced</strong> — indexed to block <span class="mono">{cursor.lastIndexedHeight}</span>
-              {tip !== null && <span class="muted"> / tip {tip}</span>}
-            </>
-          )}
-          {syncState === "behind" && (
-            <>
-              <strong>Catching up</strong> — block <span class="mono">{cursor.lastIndexedHeight}</span>
-              {" of "}
-              <span class="mono">{tip}</span>
-              <span class="muted"> · {lag} behind ({lagToHuman(lag!)})</span>
-            </>
-          )}
-          {syncState === "far-behind" && (
-            <>
-              <strong>Backfilling</strong> — block <span class="mono">{cursor.lastIndexedHeight}</span>
-              {" of "}
-              <span class="mono">{tip}</span>
-              <span class="muted"> · {lag} blocks behind ({lagToHuman(lag!)})</span>
-            </>
-          )}
-          {syncState === "unknown" && (
-            <>
-              <strong>Indexer running</strong> — at block <span class="mono">{cursor.lastIndexedHeight}</span>
-              <span class="muted"> · tip unavailable</span>
-            </>
-          )}
-        </span>
+  <section class="hero home-hero">
+    <div class="hero-top">
+      <div>
+        <h1 class="display">Tacit Block Explorer</h1>
+        <p class="lede">Every Tacit envelope on Bitcoin, decoded: etches, private transfers, mints, burns, swaps and liquidity. Amounts stay confidential; the public record is all here.</p>
       </div>
-    )
-  }
-
-  <section class="hero">
-    <h1>Tacit Block Explorer</h1>
-    <p class="lede">
-      Tacit is a confidential-token meta-protocol on Bitcoin. tacitscan decodes every
-      Tacit envelope on chain — etches, transfers, mints, burns — and lets you walk
-      through what's there.
-    </p>
+      {cursor && (
+        <a href="/status" class={`sync-chip sync-${syncState}`} title={tip !== null ? `Tacit node tip ${tip}` : "Chain tip unavailable"}>
+          <span class="sync-dot" />
+          {syncState === "synced" && <>In sync · block <span class="mono">{n(cursor.lastIndexedHeight)}</span></>}
+          {syncState === "behind" && <>Catching up · {lag} behind <span class="muted">({lagToHuman(lag!)})</span></>}
+          {syncState === "far-behind" && <>Backfilling · {n(lag)} blocks behind</>}
+          {syncState === "unknown" && <>Block <span class="mono">{n(cursor.lastIndexedHeight)}</span> · tip unavailable</>}
+        </a>
+      )}
+    </div>
+    <div class="hero-search"><SearchBar /></div>
     <div class="stats-grid">
-      <div class="stat">
-        <span class="icon">◎</span>
-        <div>
-          <div class="label">Assets</div>
-          <div class="value">{s.assets}</div>
-        </div>
-      </div>
-      <div class="stat">
-        <span class="icon green">▲</span>
-        <div>
-          <div class="label">Envelopes</div>
-          <div class="value">{s.envelopes}</div>
-        </div>
-      </div>
-      <div class="stat">
-        <span class="icon blue">◌</span>
-        <div>
-          <div class="label">CETCH / T_PETCH</div>
-          <div class="value">{s.cetch} / {s.t_petch}</div>
-        </div>
-      </div>
-      <div class="stat">
-        <span class="icon">⌁</span>
-        <div>
-          <div class="label">Indexed to</div>
-          <div class="value">{cursor?.lastIndexedHeight ?? "—"}</div>
-        </div>
-      </div>
+      <div class="stat"><div class="label">Assets</div><div class="value">{n(s.assets)}</div><div class="sub">{n(s.cetch)} confidential · {n(s.t_petch)} public</div></div>
+      <div class="stat"><div class="label">Envelopes</div><div class="value">{n(s.envelopes)}</div><div class="sub">since block 948,241</div></div>
+      <a class="stat" href="/protocol/pools"><div class="label">Pools</div><div class="value">{livePools.data ? n(livePools.data.length + (farm.data?.pools.length ?? 0)) : "—"}</div><div class="sub">{livePools.data ? `${livePools.data.length} Bitcoin` : "Bitcoin"}{farm.data ? ` · ${farm.data.pools.length} Ethereum` : ""}</div></a>
+      <a class="stat" href="/protocol/farms"><div class="label">Farm rewards</div><div class="value">{farm.data ? `${tacNumber(farm.data.tacPerDay)}` : "—"}<span class="unit"> TAC/day</span></div><div class="sub">{farm.data ? (farm.data.active ? `epoch ends in ${duration(farm.data.remainingSeconds)}` : "epoch ended") : "unavailable"}</div></a>
     </div>
   </section>
+
+  {recentBlocks.length > 0 && (
+    <section class="block-strip" aria-label="Latest blocks">
+      {recentBlocks.slice(0, 8).map((b) => (
+        <a class={`block-tile${b.envelopeCount > 0 ? " has" : ""}`} href={`https://mempool.space/block/${b.blockHash}`} target="_blank" rel="noreferrer" title={b.blockHash}>
+          <span class="h mono">{n(b.height)}</span>
+          <span class="c">{b.envelopeCount === 0 ? "—" : `${b.envelopeCount} envelope${b.envelopeCount === 1 ? "" : "s"}`}</span>
+          <span class="t muted">{relativeTime(b.blockTime)}</span>
+        </a>
+      ))}
+      <a class="block-tile more" href="/blocks">All blocks →</a>
+    </section>
+  )}
 
   <div class="two-col">
     <div class="card">
@@ -282,60 +247,4 @@ const homeJsonLd = [
     </div>
   </div>
 
-  <div class="card" style="margin-top:18px">
-    <div class="card-header">
-      <span>Latest blocks</span>
-      <a href="/blocks">view all →</a>
-    </div>
-    <table class="list">
-      <tbody>
-        {
-          recentBlocks.length === 0 ? (
-            <tr>
-              <td colspan="3" class="muted" style="text-align:center;padding:30px">
-                no blocks indexed yet
-              </td>
-            </tr>
-          ) : (
-            recentBlocks.map((b) => (
-              <tr>
-                <td class="icon-cell">
-                  <span class="opcode-icon">BLK</span>
-                </td>
-                <td>
-                  <div class="mono">{b.height.toLocaleString()}</div>
-                  <div class="muted" style="font-size:12px;margin-top:2px">
-                    <a
-                      href={`https://mempool.space/block/${b.blockHash}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      class="mono"
-                    >
-                      {shortHex(b.blockHash, 10, 6)}
-                    </a>
-                  </div>
-                </td>
-                <td style="text-align:right">
-                  <div style="font-size:12px">
-                    {b.envelopeCount === 0 ? (
-                      <span class="muted">no envelopes</span>
-                    ) : (
-                      <>
-                        <strong>{b.envelopeCount}</strong>
-                        <span class="muted"> envelope{b.envelopeCount === 1 ? "" : "s"}</span>
-                      </>
-                    )}
-                  </div>
-                  <div class="muted" style="font-size:11px">{relativeTime(b.blockTime)}</div>
-                </td>
-              </tr>
-            ))
-          )
-        }
-      </tbody>
-    </table>
-    <div class="card-footer">
-      <a href="/blocks">All blocks →</a>
-    </div>
-  </div>
 </Layout>

@@ -6,6 +6,7 @@ mod evm;
 mod gauges;
 mod handlers;
 mod legacy;
+mod node_key;
 mod readiness;
 mod reference;
 mod service;
@@ -72,12 +73,9 @@ fn main() -> Result<()> {
                 .unwrap_or(Path::new("indexer/drizzle")),
         )?,
         Some("readiness") => {
-            let report = readiness::report(
-                &mut store::connect()?,
-                &mut source::Source::new()?,
-                0,
-                false,
-            )?;
+            let mut source = source::Source::new()?;
+            let sample = readiness::sample_targets(&mut source)?;
+            let report = readiness::report(&mut store::connect()?, &mut source, sample, 0, false)?;
             println!("{report}");
             if report["ready"] != true {
                 std::process::exit(1);
@@ -107,6 +105,7 @@ fn main() -> Result<()> {
                 &source::Source::new()?.network,
                 &state,
                 &pool,
+                &mut None,
             )?;
         }
         Some("references") => {
