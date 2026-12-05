@@ -44,9 +44,14 @@ fn tree(db: &mut Client, chain: i32, addr: &str, name: &str, h: i64) -> Result<(
                 r.get::<_, String>(0) == count.to_string(),
                 "incomplete {name} leaf sequence"
             );
-            let mut leaf: [u8; 32] = unhex(r.get(1))?
-                .try_into()
-                .map_err(|_| anyhow::anyhow!("invalid leaf"))?;
+            let stored: Value = r.try_get(1)?;
+            let mut leaf: [u8; 32] = unhex(
+                stored
+                    .as_str()
+                    .context("expected a hex string in the tree leaf")?,
+            )?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("invalid leaf"))?;
             for level in 0..32 {
                 if i & 1 == 0 {
                     frontier[level] = leaf;
@@ -64,6 +69,36 @@ fn tree(db: &mut Client, chain: i32, addr: &str, name: &str, h: i64) -> Result<(
         }
     }
     Ok((hex0(&root), count))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a PostgreSQL DATABASE_URL"]
+    fn reads_populated_jsonb_tree_and_reports_malformed_leaves() -> Result<()> {
+        let mut db = crate::store::connect()?;
+        db.batch_execute(
+            "CREATE TEMP TABLE protocol_note_entries (
+            chain_id integer, deployment text, tree text, block_height bigint,
+            leaf_index numeric, leaf jsonb
+        )",
+        )?;
+        let leaf = json!(format!("0x{:064x}", 1));
+        db.execute(
+            "INSERT INTO pg_temp.protocol_note_entries VALUES (1,'pool','note',1,0,$1)",
+            &[&leaf],
+        )?;
+        let (root, count) = tree(&mut db, 1, "pool", "note", 1)?;
+        assert_eq!(count, 1);
+        assert_eq!(
+            root,
+            "0x21db8421fb719c4d28af3cda6aeee3388f75e2cc467bfc7b950d32a425f7d355"
+        );
+        db.batch_execute("UPDATE pg_temp.protocol_note_entries SET leaf='null'::jsonb")?;
+        assert!(tree(&mut db, 1, "pool", "note", 1).is_err());
+        Ok(())
+    }
 }
 fn trees(
     db: &mut Client,
