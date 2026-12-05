@@ -1,18 +1,31 @@
 use crate::{inspect, load};
 use anyhow::{Context, Result, bail, ensure};
-use postgres::{Client, Transaction};
+use postgres::{
+    Client, Config, Transaction,
+    config::{Host, SslMode},
+};
 use serde_json::{Value, json};
 use std::path::Path;
 use tiny_keccak::{Hasher, Keccak};
 
 pub fn connect() -> Result<Client> {
+    let mut config: Config = std::env::var("DATABASE_URL")?.parse()?;
+    // Match the existing Node worker on Render's private, single-label DB host.
+    // Its optional TLS uses a self-signed certificate. Public hosts and explicit
+    // TLS requirements keep their configured verification.
+    if std::env::var("RENDER").as_deref() == Ok("true")
+        && config.get_ssl_mode() == SslMode::Prefer
+        && matches!(config.get_hosts(), [Host::Tcp(host)] if host.starts_with("dpg-") && !host.contains('.'))
+    {
+        config.ssl_mode(SslMode::Disable);
+    }
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let tls = tokio_postgres_rustls::MakeRustlsConnect::new(
         rustls::ClientConfig::builder()
             .with_root_certificates(roots)
             .with_no_client_auth(),
     );
-    Ok(Client::connect(&std::env::var("DATABASE_URL")?, tls)?)
+    Ok(config.connect(tls)?)
 }
 pub fn migrate(db: &mut Client, dir: &Path) -> Result<()> {
     db.batch_execute("CREATE TABLE IF NOT EXISTS _migrations(filename text PRIMARY KEY,applied_at timestamptz NOT NULL DEFAULT now())")?;

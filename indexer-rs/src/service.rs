@@ -184,6 +184,16 @@ pub fn run(dir: &Path) -> Result<()> {
     let n = source.network.clone();
     let mut db = store::connect()?;
     let mut lease = store::connect()?;
+    let revision = env::var("RENDER_GIT_COMMIT").unwrap_or_default();
+    let application = if revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit()) {
+        format!("tacitscan/rust/{}", revision.to_ascii_lowercase())
+    } else {
+        "tacitscan/rust".to_owned()
+    };
+    lease.query_one(
+        "SELECT set_config('application_name', $1, false)",
+        &[&application],
+    )?;
     let row = lease.query_one(
         "SELECT pg_try_advisory_lock(hashtext($1),81429),pg_backend_pid()",
         &[&n],

@@ -1,5 +1,5 @@
 import type { APIRoute } from "astro";
-import { getCursor } from "../../lib/queries";
+import { getCursor, getIndexerWriter } from "../../lib/queries";
 import { getChainTipSample } from "../../lib/tip";
 
 import { bitcoinIndexHealthy, INDEX_RECENT_MS } from "../../lib/status";
@@ -10,7 +10,9 @@ const STALE_AFTER_SEC = INDEX_RECENT_MS / 1000;
 
 export const GET: APIRoute = async () => {
   const network = import.meta.env.PUBLIC_NETWORK ?? "mainnet";
-  const [cursor, sample] = await Promise.all([getCursor(network), getChainTipSample(4000)]);
+  const [cursor, sample, writer] = await Promise.all([
+    getCursor(network), getChainTipSample(4000), getIndexerWriter(network),
+  ]);
   const tip = sample?.height ?? null;
 
   if (!cursor) {
@@ -19,6 +21,7 @@ export const GET: APIRoute = async () => {
         healthy: false,
         reason: "no cursor row — indexer never ran against this DB",
         network,
+        writer,
       },
       503,
     );
@@ -33,6 +36,7 @@ export const GET: APIRoute = async () => {
     {
       healthy,
       network,
+      writer,
       lastIndexedHeight: cursor.lastIndexedHeight,
       lastIndexedBlockHash: cursor.lastIndexedBlockHash,
       cursorUpdatedAt: cursor.updatedAt,
