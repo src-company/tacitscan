@@ -24,7 +24,7 @@ ENV TACIT_SOURCE_DIR=/opt/tacit NODE_ENV=production BTC_POOL_DB=/var/data/pool.d
 ENTRYPOINT ["sh","/app/pool-entrypoint.sh"]
 CMD ["node","/app/worker-supervisor.mjs"]
 
-# Compile against the same Debian release as the runtime.
+# Explicit experiment target. BuildKit skips this toolchain on the default build.
 FROM rust:1.92-bookworm AS native-indexer
 WORKDIR /src
 COPY indexer/src/vendor ./indexer/src/vendor
@@ -36,5 +36,4 @@ FROM worker-base AS rust-worker
 COPY --from=native-indexer /src/indexer-rs/target/release/tacitscan-indexer /app/tacitscan-indexer
 ENV INDEXER_IMPLEMENTATION=rust
 
-FROM rust-worker AS production
-RUN /app/tacitscan-indexer decode </dev/null && test -r /app/indexer/drizzle/0000_init.sql
+FROM worker-base AS production
