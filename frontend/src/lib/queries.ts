@@ -660,14 +660,15 @@ export async function getCursor(network: string) {
 // Read the session that currently holds this network's writer lease. A stopped
 // worker disappears from pg_locks as soon as its database connection closes.
 export async function getIndexerWriter(network: string) {
-  const [writer] = await db.execute<{ rust: boolean; revision: string | null }>(sql`
-    SELECT a.application_name ~ '^tacitscan/rust(/[0-9a-f]{40})?$' AS rust,
-           substring(a.application_name FROM '^tacitscan/rust/([0-9a-f]{40})$') AS revision
+  const [writer] = await db.execute<{ application_name: string }>(sql`
+    SELECT a.application_name
     FROM pg_locks l JOIN pg_stat_activity a ON a.pid=l.pid AND a.datid=l.database
     WHERE a.datname=current_database() AND l.locktype='advisory' AND l.granted
       AND l.classid=hashtext(${network})::oid AND l.objid=81429 AND l.objsubid=2
     LIMIT 1`);
-  return writer ? { implementation: writer.rust ? 'rust' : 'unidentified', revision: writer.revision } : null;
+  if (!writer) return null;
+  const match = /^tacitscan\/(node|rust)(?:\/([0-9a-f]{40}))?$/.exec(writer.application_name);
+  return { implementation: match?.[1] ?? 'unidentified', revision: match?.[2] ?? null };
 }
 
 export interface BlockRow {
