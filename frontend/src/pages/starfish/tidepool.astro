@@ -1,0 +1,4 @@
+---
+const network = Astro.url.searchParams.get("network") === "alpha" ? "alpha" : "beta";
+return Astro.redirect("/starfish?network=" + network + "#tidepool", 302);
+---

@@ -1,3 +1,6 @@
+import { bulbs } from "./starfish-bulbs";
+import { cached } from "./cache";
+
 import { overviewReader } from "./starfish-recovery";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
@@ -16,7 +19,7 @@ interface Snapshot {
   tip: number;
   safe?: number | null;
   finalized?: number | null;
-  usd?: {source: string; prices: Record<string, number>} | null;
+  usd?: { source: string; prices: Record<string, number> } | null;
   height: number;
   last: number;
   outstanding: number;
@@ -62,7 +65,10 @@ interface Summary extends Counts {
 // One statement gives pagination, totals and contract state the same MVCC snapshot.
 async function readOverview(network: keyof typeof deployments, before: number) {
   const address = deployments[network].address;
-  const cursor = Number.isSafeInteger(before) && before > 1 && before <= 2147483647 ? before : null;
+  const cursor =
+    Number.isSafeInteger(before) && before > 1 && before <= 2147483647
+      ? before
+      : null;
   type Row = {
     snapshot: Snapshot;
     read: number;
@@ -74,7 +80,9 @@ async function readOverview(network: keyof typeof deployments, before: number) {
     scanned: number;
   };
   let historyUnavailable = false;
-  const [row] = await db.execute<Row>(sql`
+  const [row] = await db
+    .execute<Row>(
+      sql`
     SELECT c.snapshot, c.height AS read, c.scanned_through AS scanned, c.updated_at AS updated,
            last_block.landing->>'by' AS latest, last_block.cumulative AS summary,
            last_block.landing#>'{detail,verification}' AS checks,
@@ -91,15 +99,17 @@ async function readOverview(network: keyof typeof deployments, before: number) {
     LEFT JOIN starfish_blocks last_block
       ON last_block.deployment = c.deployment AND last_block.height = c.height
     WHERE c.deployment = ${address}
-  `).catch(() => {
-    // A history query failure must not hide a readable contract snapshot.
-    historyUnavailable = true;
-    return db.execute<Row>(sql`
+  `,
+    )
+    .catch(() => {
+      // A history query failure must not hide a readable contract snapshot.
+      historyUnavailable = true;
+      return db.execute<Row>(sql`
       SELECT snapshot, height AS read, scanned_through AS scanned, updated_at AS updated,
              NULL AS checks, NULL AS latest, NULL AS summary, '[]'::jsonb AS rows
       FROM starfish_cursors WHERE deployment = ${address}
     `);
-  });
+    });
   if (!row) return null;
   const snapshot = row.snapshot;
   const yields = yieldTiles(snapshot.pools);
@@ -117,12 +127,38 @@ async function readOverview(network: keyof typeof deployments, before: number) {
     updated: new Date(row.updated),
     checks: row.checks,
     latest: ready ? row.latest : null,
-    history: { read: row.read, rows: row.rows, through: row.scanned, summary: row.summary, ready },
+    history: {
+      read: row.read,
+      rows: row.rows,
+      through: row.scanned,
+      summary: row.summary,
+      ready,
+    },
   };
 }
 
-const loadOverview = overviewReader<NonNullable<Awaited<ReturnType<typeof readOverview>>>>();
+const loadOverview =
+  overviewReader<NonNullable<Awaited<ReturnType<typeof readOverview>>>>();
 
 export function starfish(network: keyof typeof deployments, before: number) {
   return loadOverview(network, !before, () => readOverview(network, before));
+}
+
+export function depositArt(network: keyof typeof deployments) {
+  return cached("sf-art:" + network, 9000, async () => {
+    const rows = await db.execute<{
+      asset: string;
+      amount: string;
+      mark: string;
+      age: number;
+    }>(sql`
+      SELECT args->>'asset' AS asset, args->>'amount' AS amount,
+             md5(tx_hash || ':' || log_index::text) AS mark,
+             greatest(0, c.scanned_through - e.eth_block) AS age
+      FROM starfish_events e JOIN starfish_cursors c USING (deployment) WHERE deployment = ${deployments[network].address}
+        AND event_name='Deposited'
+      ORDER BY eth_block DESC, log_index DESC LIMIT 120
+    `);
+    return bulbs(rows);
+  });
 }
