@@ -1,0 +1,357 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import StarfishNav from "../../components/StarfishNav.astro";
+import StarfishCoverage from "../../components/StarfishCoverage.astro";
+import { db } from "../../db";
+import { sql } from "drizzle-orm";
+import { deployments } from "../../lib/starfish";
+import { sfSymbols, sfHeight } from "../../lib/starfish-explorer-format";
+import type { ReplayPoint } from "../../lib/starfish-overview";
+const params = Astro.url.searchParams;
+const network = params.get("network") === "alpha" ? "alpha" : "beta";
+const end = sfHeight(params.get("end"));
+if (params.has("end") && !end)
+  return new Response("Invalid height", { status: 400 });
+const size = 512;
+// Project only aggregate values. Never serialize the landing or individual events.
+const result = await db
+  .execute<ReplayPoint>(
+    sql`
+  SELECT height,(landing->>'time')::integer AS time,
+    jsonb_build_array(landing#>>'{detail,pools,0,pool}',landing#>>'{detail,pools,1,pool}',
+      landing#>>'{detail,pools,2,pool}',landing#>>'{detail,pools,3,pool}') AS balances,
+    jsonb_build_array(landing#>'{detail,deposits}',landing#>'{detail,exits}',
+      landing#>'{detail,spends}',landing#>'{detail,notes}') AS counts
+  FROM starfish_blocks WHERE deployment=${deployments[network].address}
+    AND height<=${end ?? 2147483647} ORDER BY height DESC LIMIT ${size}
+`,
+  )
+  .catch(() => null);
+const points = result?.slice().reverse() ?? [];
+const first = points[0]?.height;
+const last = points.at(-1)?.height;
+const base = "/starfish/replay?network=" + network;
+if (!result) Astro.response.status = 503;
+Astro.response.headers.set("Cache-Control", "no-store");
+---
+
+<Layout title="Block replay · Starfish · tacitscan">
+  <h1>Block replay</h1>
+  <StarfishNav network={network} active="replay" />
+  <StarfishCoverage network={network} />
+  {first && last ? (
+    <section
+      class="card replay"
+      data-points={JSON.stringify(points)}
+      data-network={network}
+    >
+      <header>
+        <h2>Closing balance</h2>
+        <select aria-label="Pool">
+          {sfSymbols.map((s) => (
+            <option>{s}</option>
+          ))}
+        </select>
+        <output id="balance"></output>
+      </header>
+      <svg
+        role="img"
+        aria-label="Closing pool balance by Starfish block"
+        viewBox="0 0 1000 150"
+        preserveAspectRatio="none"
+      ></svg>
+      <header>
+        <h2>Rollup activity</h2>
+        <small>Records per block · all assets</small>
+      </header>
+      <div class="legend">
+        {["Deposits", "User exits", "Spends", "Notes"].map((name, i) => (
+          <label>
+            <input type="checkbox" checked={i < 3} />
+            {name} <b></b>
+          </label>
+        ))}
+      </div>
+      <svg
+        role="img"
+        aria-label="Selected activity counts by Starfish block"
+        viewBox="0 0 1000 150"
+        preserveAspectRatio="none"
+      ></svg>
+      <input
+        type="range"
+        aria-label="Replay block"
+        min="0"
+        max={points.length - 1}
+        value={points.length - 1}
+      />
+      <footer>
+        <span>#{first}</span>
+        <span>#{last}</span>
+      </footer>
+      <header>
+        <button disabled={first === last}>Play</button>
+        <button>Latest in view</button>
+        <a id="selected"></a>
+        <time></time>
+      </header>
+      <p>
+        Each step is one indexed block. The balance uses the pool value
+        published at landing. Activity counts exclude leader tips from user
+        exits. Playback leaves the live overview unchanged.
+      </p>
+      <noscript>
+        Enable JavaScript for playback or use the Blocks page.
+      </noscript>
+    </section>
+  ) : (
+    <p role="status">
+      {result
+        ? "No indexed blocks in this range."
+        : "History temporarily unavailable."}{" "}
+      <a href={base}>Retry</a>
+    </p>
+  )}
+  <nav class="protocol-nav">
+    {first && first > 1 && (
+      <a href={base + "&end=" + (first - 1)}>Older blocks</a>
+    )}
+    {end && <a href={base}>Latest blocks</a>}
+  </nav>
+</Layout>
+<script>
+  import { amount } from "../../lib/starfish";
+  import { sfUtc } from "../../lib/starfish-explorer-format";
+  import type { ReplayPoint } from "../../lib/starfish-overview";
+  const root = document.querySelector<HTMLElement>(".replay");
+  if (root) setup(root);
+  function setup(root: HTMLElement) {
+    const rows: ReplayPoint[] = JSON.parse(root.dataset.points!);
+    const slider = root.querySelector<HTMLInputElement>("input[type=range]")!;
+    const asset = root.querySelector("select")!;
+    const boxes = Array.from(
+      root.querySelectorAll<HTMLInputElement>(".legend input"),
+    );
+    const charts = Array.from(root.querySelectorAll("svg"));
+    const play = root.querySelector("button")!;
+    const link = root.querySelector("a")!;
+    const last = rows.length - 1;
+    const x = (i: number) => (last ? (1000 * i) / last : 500);
+    const colors = ["#148a83", "#c96710", "#8870dc", "#c44776"];
+    let timer: number | undefined;
+    function stop() {
+      window.clearInterval(timer);
+      timer = undefined;
+      play.textContent = "Play";
+    }
+    function plot(
+      svg: SVGSVGElement,
+      series: (number | null)[][],
+      inks: string[],
+      unit: boolean,
+    ) {
+      const max = Math.max(0, ...series.flat().map((n) => n ?? 0));
+      svg.replaceChildren();
+      function node(tag: string, attrs: Record<string, string>) {
+        const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+        svg.append(el);
+        return el;
+      }
+      node("text", { x: "3", y: "15", fill: "currentColor" }).textContent = (
+        unit ? max / 1e8 : max
+      ).toLocaleString("en-US", { maximumFractionDigits: 8 });
+      series.forEach((values, j) => {
+        let d = "",
+          move = true;
+        values.forEach((v, i) => {
+          if (v == null) {
+            move = true;
+            return;
+          }
+          d += (move ? "M" : "L") + x(i) + "," + (146 - (120 * v) / (max || 1));
+          if (move) d += "h0.1";
+          move = false;
+        });
+        node("path", {
+          d,
+          stroke: inks[j]!,
+          fill: "none",
+          "stroke-width": "2",
+          "stroke-linecap": "round",
+          "vector-effect": "non-scaling-stroke",
+        });
+      });
+      node("line", {
+        y1: "0",
+        y2: "150",
+        stroke: "currentColor",
+        "stroke-dasharray": "4 4",
+        "vector-effect": "non-scaling-stroke",
+      });
+    }
+    function show() {
+      const i = slider.valueAsNumber,
+        r = rows[i]!;
+      const v = r.balances[asset.selectedIndex];
+      root.querySelector("output")!.textContent =
+        v == null ? "Unavailable" : amount(v) + " " + asset.value;
+      boxes.forEach(
+        (box, k) =>
+          (box.parentElement!.querySelector("b")!.textContent = String(
+            r.counts[k] ?? "—",
+          )),
+      );
+      link.href =
+        "/starfish/block/" + r.height + "?network=" + root.dataset.network;
+      link.textContent = "Block #" + r.height;
+      slider.setAttribute("aria-valuetext", link.textContent);
+      root.querySelector("time")!.textContent = sfUtc(r.time) + " UTC";
+      for (const chart of charts)
+        chart
+          .querySelector("line")!
+          .setAttribute("transform", "translate(" + x(i) + " 0)");
+    }
+    function draw() {
+      plot(
+        charts[0]!,
+        [
+          rows.map((r) => {
+            const v = r.balances[asset.selectedIndex];
+            return v == null ? null : Number(v);
+          }),
+        ],
+        ["var(--accent)"],
+        true,
+      );
+      plot(
+        charts[1]!,
+        boxes.map((box, k) =>
+          box.checked ? rows.map((r) => r.counts[k] ?? null) : [],
+        ),
+        colors,
+        false,
+      );
+      show();
+    }
+    boxes.forEach((box, i) => {
+      box.style.accentColor = colors[i]!;
+      box.onchange = () => {
+        if (!boxes.some((b) => b.checked)) box.checked = true;
+        draw();
+      };
+    });
+    asset.onchange = draw;
+    slider.oninput = () => {
+      stop();
+      show();
+    };
+    for (const chart of charts)
+      chart.onclick = (e) => {
+        stop();
+        const rect = chart.getBoundingClientRect();
+        slider.valueAsNumber = Math.round(
+          (last * (e.clientX - rect.left)) / rect.width,
+        );
+        show();
+      };
+    root.querySelectorAll("button")[1]!.onclick = () => {
+      stop();
+      slider.valueAsNumber = last;
+      show();
+    };
+    play.onclick = () => {
+      if (timer !== undefined) {
+        stop();
+        return;
+      }
+      if (slider.valueAsNumber === last) slider.valueAsNumber = 0;
+      show();
+      play.textContent = "Pause";
+      timer = window.setInterval(() => {
+        slider.stepUp();
+        show();
+        if (slider.valueAsNumber === last) stop();
+      }, 500);
+    };
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) stop();
+    });
+    draw();
+  }
+</script>
+<style>
+  .replay {
+    padding: clamp(12px, 3vw, 28px);
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+  }
+  header,
+  footer,
+  .legend,
+  label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  h2 {
+    margin: 0;
+    font-size: 16px;
+  }
+  output {
+    margin-left: auto;
+    font: 600 16px var(--mono);
+  }
+  svg {
+    display: block;
+    width: 100%;
+    height: 150px;
+    margin: 12px 0 22px;
+    border-bottom: 1px solid var(--border);
+    background: repeating-linear-gradient(
+      transparent 0 29px,
+      var(--border) 29px 30px
+    );
+    cursor: crosshair;
+  }
+  .legend {
+    margin-top: 12px;
+    gap: 8px 24px;
+  }
+  label {
+    gap: 5px;
+    cursor: pointer;
+  }
+  input[type="range"] {
+    width: 100%;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+  button,
+  select {
+    font: inherit;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+    padding: 6px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  button:first-child {
+    background: var(--accent);
+    color: #171717;
+    min-width: 74px;
+  }
+  p,
+  footer,
+  small,
+  time {
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  footer {
+    justify-content: space-between;
+    margin-bottom: 16px;
+  }
+</style>

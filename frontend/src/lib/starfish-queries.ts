@@ -68,6 +68,7 @@ async function readOverview(network: keyof typeof deployments, before: number) {
     read: number;
     latest: string | null;
     summary: Summary | null;
+    checks: Record<string, boolean | null> | null;
     rows: Landing[];
     updated: string;
     scanned: number;
@@ -76,6 +77,7 @@ async function readOverview(network: keyof typeof deployments, before: number) {
   const [row] = await db.execute<Row>(sql`
     SELECT c.snapshot, c.height AS read, c.scanned_through AS scanned, c.updated_at AS updated,
            last_block.landing->>'by' AS latest, last_block.cumulative AS summary,
+           last_block.landing#>'{detail,verification}' AS checks,
            COALESCE((
              SELECT jsonb_agg(p.landing ORDER BY p.height DESC)
              FROM (
@@ -94,7 +96,7 @@ async function readOverview(network: keyof typeof deployments, before: number) {
     historyUnavailable = true;
     return db.execute<Row>(sql`
       SELECT snapshot, height AS read, scanned_through AS scanned, updated_at AS updated,
-             NULL AS latest, NULL AS summary, '[]'::jsonb AS rows
+             NULL AS checks, NULL AS latest, NULL AS summary, '[]'::jsonb AS rows
       FROM starfish_cursors WHERE deployment = ${address}
     `);
   });
@@ -113,6 +115,7 @@ async function readOverview(network: keyof typeof deployments, before: number) {
     historyUnavailable,
     pools,
     updated: new Date(row.updated),
+    checks: row.checks,
     latest: ready ? row.latest : null,
     history: { read: row.read, rows: row.rows, through: row.scanned, summary: row.summary, ready },
   };

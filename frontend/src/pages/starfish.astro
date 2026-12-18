@@ -1,4 +1,6 @@
 ---
+import { sfFinality } from "../lib/starfish-explorer-format";
+import { valuation } from "../lib/starfish-overview";
 import StarfishCoverage from "../components/StarfishCoverage.astro";
 import StarfishNav from "../components/StarfishNav.astro";
 import Layout from "../layouts/Layout.astro";
@@ -22,6 +24,9 @@ const s = history?.summary;
 const rows = history?.rows ?? [];
 const last = rows.at(-1)?.height;
 const url = "/starfish?network=" + network;
+const value = data && valuation(data.pools, data.usd?.prices);
+const dollars = (n:number|null|undefined) => n == null ? "—" : n.toLocaleString("en-US",{style:"currency",currency:"USD"});
+const checks = [["publishedHash","Public hash"],["lists","List commitments"],["continuity","Continuity"],["accounting","Accounting"],["independent","Local SP1"]] as const;
 const metrics = s ? [
   ["Spends", fmtCount(s.spends)], ["Deposits", fmtCount(s.deposits)], ["Exits", fmtCount(s.exits)],
   ["Forced in", fmtCount(s.forced)], ["Avg gas to land", s.gasAvg == null ? "—" : fmtCount(s.gasAvg)],
@@ -31,7 +36,7 @@ const metrics = s ? [
 const utc = (t: number) => new Date(t * 1000).toISOString().slice(0,19).replace("T", " ");
 ---
 <Layout title="Starfish · tacitscan" description="Explore Starfish blocks, public asset pools and protocol activity on Ethereum.">
-  <h1>Starfish</h1>
+  <h1>Starfish <small>Ethereum rollup</small></h1>
   <StarfishNav network={network} active="overview" />
   <p id="refresh-error" role="status" hidden>Refresh failed. Keeping the last displayed data and retrying automatically.</p>
   <section id="tracker" data-fallback={failed} data-loading={!!history && !history.ready}>
@@ -50,20 +55,22 @@ const utc = (t: number) => new Date(t * 1000).toISOString().slice(0,19).replace(
         {!failed && data.historyUnavailable && <p class="card notice" role="status">Block history and totals are temporarily unavailable. Pool balances and protocol status are still available. Retrying automatically.</p>}
         <div class="card metrics hero">
           <div>{delayed ? "Last known block" : "Latest block"}<b>#{data.height}</b></div>
-          <div>Since last landing<b title={utc(data.last) + " UTC"}>{data.height ? delayed ? utc(data.last) : durText(Date.now()/1000 - data.last) : "—"}</b></div>
+          <div>{delayed ? "Last landing (UTC)" : "Since last landing"}<b title={utc(data.last) + " UTC"}>{data.height ? delayed ? utc(data.last) : durText(Date.now()/1000 - data.last) : "—"}</b></div>
           <div>{data.history.ready ? "Notes in the pool" : "Notes indexed"}<b>{s ? fmtCount(s.notes) : "—"}</b></div>
           <div>Median interval{s?.gapWindow ? " · last " + s.gapWindow + (s.gapWindow === 1 ? " gap" : " gaps") : ""}<b>{durText(s?.gapMedian)}</b></div>
         </div>
-        <div class="section-title"><h2>Assets</h2><a href={`/starfish/analytics?network=${network}`}>Historical analytics →</a></div>
+        <div class="section-title"><h2>Assets</h2><a href={`/starfish/replay?network=${network}`}>Replay blocks →</a><a href={`/starfish/analytics?network=${network}`}>Historical analytics →</a></div>
         <div class="card scroll">
           <table class="list">
-            <thead><tr><th>Asset</th><th>In the pool</th><th>Deposited</th><th>Exited</th><th>Leader tips</th><th>Waiting</th><th>Earned</th></tr></thead>
+            <thead><tr><th>Asset</th><th>In the pool</th><th>Est. USD</th><th>Deposited</th><th>Exited</th><th>Leader tips</th><th>Waiting</th><th>Earned</th></tr></thead>
             <tbody>{data.pools.map((p,i) => (
               <tr><td><a href={`/starfish/assets/${p.symbol}?network=${network}`}><strong>{p.symbol}</strong></a></td>
                 <td title={amount(p.inChain) + " " + p.symbol}>
                   {fmtAmt(p.inChain)} <small> / {p.cap}</small>
                   {p.cap !== "no cap" && <progress max="100" value={p.percent} aria-label={p.symbol + " cap usage"} title={p.percent + "%"}></progress>}
+                  {p.cap !== "no cap" && <small>{p.percent}% used</small>}
                 </td>
+                <td>{dollars(value?.values[i])}</td>
                 {[s?.volume?.in[i], s?.volume?.out[i], s?.volume?.fee[i], p.pending].map(v =>
                   <td title={v == null ? undefined : amount(v)}>{v == null ? "—" : fmtAmt(v)}</td>)}
                 <td>{p.earned.value}<small class="sub">{p.earned.sub}</small></td>
@@ -71,11 +78,21 @@ const utc = (t: number) => new Date(t * 1000).toISOString().slice(0,19).replace(
             ))}</tbody>
           </table>
         </div>
-        <p class="muted">Hover over amounts for full precision. Waiting deposits have yet to land.</p>
+        <p><strong>{value?.complete ? "Estimated TVL" : "Priced pools only"} · {dollars(value?.total)}</strong> <small>Excludes waiting deposits.</small></p>
+        <details id="method"><summary>How these figures are calculated</summary>
+          <p>Balances and caps come from the Ethereum contract snapshot above. Historical totals stop at the last indexed Starfish block. Replay uses the closing pool value published at each landing.</p>
+          <p>USD values use snapshot prices. {data.usd?.source ?? "No price feed available for this snapshot."} Missing prices are excluded. Earned shows cumulative change in the value of one share since launch, including virtual offsets. It is not annualized.</p>
+          <p>Deposits count included records. User exits exclude tips paid to the block leader. Spends count published nullifiers, so one payment can count multiple times. These figures cannot identify private transfers.</p>
+          <p>Checks refer to the latest indexed landing. Contract acceptance and local proof verification are separate. A missing check is unconfirmed.</p>
+        </details>
         {s && <>
           <h2>Block statistics{!data.history.ready && <> · through #{data.history.read}</>}</h2>
           <div class="card metrics">{metrics.map(([label,value]) => <div>{label}<b>{value}</b></div>)}</div>
           <p class="muted">{s.skipped != null && <>Skipped {fmtCount(s.skipped)} queue entries. </>}<a href={`/starfish/verifiers?network=${network}`}>Verifier coverage</a> distinguishes contract acceptance from independent checks. Gas covers landing transactions only ({s.gasBlocks} of {s.blocks} blocks). Each published nullifier counts as one spend.</p>
+        </>}
+        {!!data.history.read && !data.historyUnavailable && <>
+          <div class="section-title"><h2>Checks · <a href={`/starfish/block/${data.history.read}?network=${network}`}>L2 #{data.history.read}</a></h2><a href={`/starfish/verifiers?network=${network}`}>Full coverage →</a></div>
+          <div class="card checks">{checks.map(([key,label]) => <span>{label} <strong>{data.checks?.[key] == null ? "Unchecked" : data.checks[key] ? "Passed" : "Failed"}</strong></span>)}</div>
         </>}
         <h2>Protocol status</h2>
         <div class="card metrics">
@@ -91,7 +108,7 @@ const utc = (t: number) => new Date(t * 1000).toISOString().slice(0,19).replace(
         {!data.height && <p>No blocks have landed yet.</p>}
         {!!rows.length && <div class="card scroll">
           <table class="list">
-            <thead><tr><th>Starfish</th><th>Time (UTC)</th><th>Spends</th><th>Notes</th><th>Deposits</th><th>Exits</th><th>Gas</th><th>Transaction</th></tr></thead>
+            <thead><tr><th>Starfish · L2</th><th>Ethereum · L1</th><th>Finality</th><th>Time (UTC)</th><th>Spends</th><th>Notes</th><th>Deposits</th><th>Exits</th><th>Gas</th><th>Transaction</th></tr></thead>
             <tbody>{rows.map(r => (
               <tr>
                 <td><a href={`/starfish/block/${r.height}?network=${network}`}>#{r.height}</a><details id={`block-${r.height}`}><summary>Details</summary>
@@ -106,6 +123,8 @@ const utc = (t: number) => new Date(t * 1000).toISOString().slice(0,19).replace(
                     State <code>{r.state}</code>Note root <code>{r.noteRoot}</code>Public values hash <code>{r.words}</code>
                   </div>
                 </details></td>
+                <td><a href={`https://etherscan.io/block/${r.block}`}>#{r.block}</a></td>
+                <td><span class:list={["badge",{ok:sfFinality(r.block,data)==="Finalized"}]}>{sfFinality(r.block,data)}</span></td>
                 <td>{utc(r.time)}</td>
                 <td>{r.detail?.spends ?? "—"}</td><td>{r.detail?.notes ?? "—"}</td><td>{r.detail?.deposits ?? "—"}</td><td>{r.detail?.exits ?? "—"}</td>
                 <td>{r.detail?.gas ? fmtCount(r.detail.gas) : "—"}</td>
@@ -153,7 +172,9 @@ const utc = (t: number) => new Date(t * 1000).toISOString().slice(0,19).replace(
   setTimeout(refresh, interval());
 </script>
 <style>
-  .section-title {display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:13px;}
+  .checks {display:flex;gap:14px 26px;flex-wrap:wrap;padding:14px;font-size:13px}
+  #method {font-size:13px;max-width:80ch}
+  .section-title {flex-wrap:wrap;display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:13px;}
   .card { padding: 0; overflow: hidden; }
   .card.notice, #refresh-error {padding:16px;font-size:14px;overflow-wrap:anywhere}
   .scroll { overflow-x: auto; }

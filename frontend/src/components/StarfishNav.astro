@@ -1,7 +1,7 @@
 ---
 interface Props { network: "alpha" | "beta"; active: string }
 const { network, active } = Astro.props;
-const sections = ["overview","blocks","deposits","exits","queue","leaders","analytics","verifiers","contracts","api"];
+const sections = ["overview","blocks","deposits","exits","queue","leaders","analytics","replay","verifiers","contracts","api"];
 const path = (key: string, net: string) => "/starfish" + (key === "overview" ? "" : "/" + key) + "?network=" + net;
 ---
 <div class="sf-menu">
