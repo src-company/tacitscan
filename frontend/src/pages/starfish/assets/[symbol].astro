@@ -1,0 +1,7 @@
+---
+import StarfishAnalytics from "../../../components/StarfishAnalytics.astro";
+import { symbolName } from "../../../lib/starfish-analytics";
+const symbol = symbolName(Astro.params.symbol);
+if(!symbol) return new Response("Unknown Starfish asset",{status:404});
+---
+<StarfishAnalytics symbol={symbol} />

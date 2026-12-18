@@ -1,0 +1,58 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import StarfishCoverage from "../../components/StarfishCoverage.astro";
+import StarfishNav from "../../components/StarfishNav.astro";
+import { sfBlocks } from "../../lib/starfish-explorer";
+import { sfFinality, sfHeight, sfUrl, sfUtc } from "../../lib/starfish-explorer-format";
+import { shortHex } from "../../lib/format";
+const params = Astro.url.searchParams;
+const network = params.get("network") === "alpha" ? "alpha" : "beta";
+const path = (slug:string) => sfUrl(network,slug);
+const height = sfHeight(params.get("height"));
+if (height) return Astro.redirect(path("block/"+height),302);
+const before = sfHeight(params.get("before"));
+if (params.has("height") || (params.has("before") && !before)) return new Response("Invalid Starfish height",{status:400});
+const blocks = await sfBlocks(network,before).catch(()=>null);
+const oldest = blocks?.at(-1)?.landing.height;
+Astro.response.headers.set("Cache-Control","no-store");
+if (!blocks) Astro.response.status=503;
+---
+<Layout title="Starfish blocks · tacitscan">
+  <h1>Starfish blocks</h1>
+  <StarfishNav network={network} active="blocks"/>
+  <StarfishCoverage network={network}/>
+  <form>
+    <label for="height">Block height</label>
+    <input type="hidden" name="network" value={network}/>
+    <input id="height" name="height" type="number" min="1" max="2147483647" placeholder="134" required/>
+    <button>Open block</button>
+  </form>
+  {!blocks ? <p role="alert">The Starfish index is unavailable.</p> : !blocks.length ?
+    <p>No indexed blocks in this range.</p> :
+    <div class="card" style="overflow-x:auto">
+      <table class="list">
+        <thead><tr><th>Height</th><th>Time (UTC)</th><th>Ethereum</th><th>Finality</th><th>Spends</th><th>Notes</th><th>Deposits</th><th>Exits</th><th>Leader</th><th>Transaction</th></tr></thead>
+        <tbody>{blocks.map(({landing:b,head})=>
+          <tr>
+            <td><a href={path("block/"+b.height)}>#{b.height}</a></td>
+            <td>{sfUtc(b.time)}</td>
+            <td><a href={`https://etherscan.io/block/${b.block}`}>{b.block}</a></td>
+            <td><span class:list={["badge",{ok:sfFinality(b.block,head)==="Finalized"}]}>{sfFinality(b.block,head)}</span></td>
+            <td>{b.detail.spends}</td><td>{b.detail.notes}</td><td>{b.detail.deposits}</td><td>{b.detail.exits}</td>
+            <td><a class="mono" href={`/address/${b.by}`}>{shortHex(b.by)}</a></td>
+            <td><a class="mono" href={path("tx/"+b.tx)}>{shortHex(b.tx)}</a></td>
+          </tr>)}</tbody>
+      </table>
+    </div>}
+  <nav class="protocol-nav" aria-label="Browse blocks">
+    {before && <a href={path("blocks")}>Latest</a>}
+    {before && before+25 <= (blocks?.[0]?.latest ?? 0) && <a href={path("blocks")+"&before="+(before+25)}>Newer</a>}
+    {oldest && oldest>1 && <a href={path("blocks")+"&before="+oldest}>Older</a>}
+  </nav>
+</Layout>
+<style>
+  form { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:16px; font-size:14px; }
+  input,button { padding:6px 10px; color:var(--text); background:var(--bg); border:1px solid var(--border-strong); border-radius:5px; }
+  button { cursor:pointer; color:var(--link); }
+  td { white-space:nowrap; font-variant-numeric:tabular-nums; }
+</style>

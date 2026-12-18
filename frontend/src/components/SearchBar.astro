@@ -6,7 +6,7 @@ import { parityEnabled } from "../lib/protocol-queries";
 <div class="searchbar" data-protocol={parityEnabled()}>
   <input
     type="text"
-    placeholder="Search txid, asset_id, ticker, bc1… or 0x… address"
+    placeholder="Search txid, asset, address or sf #134"
     autocomplete="off"
     spellcheck="false"
     id="searchInput"
@@ -15,6 +15,7 @@ import { parityEnabled } from "../lib/protocol-queries";
 </div>
 
 <script>
+  import { sfSearchLinks } from "../lib/starfish-explorer-format";
   const input = document.getElementById("searchInput") as HTMLInputElement;
   const results = document.getElementById("searchResults") as HTMLDivElement;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -48,8 +49,14 @@ import { parityEnabled } from "../lib/protocol-queries";
     return null;
   }
 
+  function sfResults(matches?:{href:string; name:string}[]) {
+    return matches?.length ? `<div class="group">starfish</div>`+
+      matches.map(m=>`<a href="${escape(m.href)}"><strong>${escape(m.name)}</strong></a>`).join("") : "";
+  }
+
   async function run(q: string): Promise<void> {
     if (!q) {
+      lastQ = "";
       results.classList.remove("open");
       results.innerHTML = "";
       return;
@@ -57,8 +64,13 @@ import { parityEnabled } from "../lib/protocol-queries";
     if (q === lastQ) return;
     lastQ = q;
 
+    const links = sfSearchLinks(q);
+    if (links.length) {
+      results.innerHTML = sfResults(links);
+      results.classList.add("open");
+      return;
+    }
     if (looksLikeBech32Address(q)) {
-      const safe = escape(q);
       const short = q.length > 24 ? `${q.slice(0, 12)}…${q.slice(-8)}` : q;
       results.innerHTML =
         `<div class="group">address</div>` +
@@ -75,19 +87,19 @@ import { parityEnabled } from "../lib/protocol-queries";
         `<div class="group">${isAddr ? "address" : "transaction"}</div>` +
         `<a href="${escape(eth)}"><strong>${escape(short)}</strong> <span class="muted">${isAddr ? "ethereum address" : "ethereum transaction"}</span></a>`;
       results.classList.add("open");
-      if (isAddr) {
-        // Name a Tacit contract if it is one (in-memory registry, no database).
-        try {
-          const r = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
-          const d = r.ok ? await r.json() : null;
-          const c = d?.contracts?.[0];
-          if (c && input.value.trim() === q) {
-            results.innerHTML =
-              `<div class="group">address</div>` +
-              `<a href="${escape(eth)}"><strong>${escape(c.name)}</strong> <span class="muted">Tacit · ${escape(c.family)}</span></a>`;
-          }
-        } catch { /* keep the plain row */ }
-      }
+      // Preserve the ordinary Ethereum link if the Starfish index is unavailable.
+      try {
+        const r = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+        const d = r.ok ? await r.json() : null;
+        if (input.value.trim() !== q) return;
+        const c = d?.contracts?.[0];
+        if (c && isAddr) {
+          results.innerHTML =
+            `<div class="group">address</div>` +
+            `<a href="${escape(eth)}"><strong>${escape(c.name)}</strong> <span class="muted">Tacit · ${escape(c.family)}</span></a>`;
+        }
+        if (d?.starfish?.length) results.innerHTML = sfResults(d.starfish) + results.innerHTML;
+      } catch { /* keep the plain row */ }
       return;
     }
 
@@ -95,6 +107,7 @@ import { parityEnabled } from "../lib/protocol-queries";
       const r = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
       if (!r.ok) return;
       const data = await r.json();
+      if (input.value.trim() !== q) return;
       let html = "";
       if (data.contracts?.length) {
         html += `<div class="group">tacit contracts</div>`;
@@ -133,11 +146,29 @@ import { parityEnabled } from "../lib/protocol-queries";
     timer = setTimeout(() => run(input.value.trim()), 150);
   });
 
-  input.addEventListener("keydown", (e) => {
+  input.addEventListener("keydown", async (e) => {
     if (e.key === "Enter") {
       const q = input.value.trim();
+      const [starfish] = sfSearchLinks(q);
+      if (starfish) {
+        window.location.href = starfish.href;
+        return;
+      }
       const eth = ethHref(q);
       if (eth) {
+        if (looksLikeEthTx(q)) {
+          try {
+            const response = await fetch(`/api/search?q=${encodeURIComponent(q)}`, {signal:AbortSignal.timeout(2000)});
+            const data = response.ok ? await response.json() : null;
+            if (q !== input.value.trim()) return;
+            const target=data?.starfish?.[0]?.href;
+            if (target?.startsWith("/starfish/tx/")) {
+              window.location.href = target;
+              return;
+            }
+          } catch { /* fall back to the Ethereum transaction page */ }
+        }
+        if (q !== input.value.trim()) return;
         window.location.href = eth;
         return;
       }

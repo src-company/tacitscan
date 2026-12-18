@@ -1,4 +1,5 @@
 ---
+import { protocolHead } from '../lib/starfish-protocol';
 import Layout from '../layouts/Layout.astro';
 import ProtocolNav from '../components/ProtocolNav.astro';
 import { bitcoinNetwork, chainName, parityEnabled, protocolReadiness, statusCheckpoints } from '../lib/protocol-queries';
@@ -8,11 +9,14 @@ import { relativeTime } from '../lib/format';
 import { bitcoinStatus, checkpointStatus } from '../lib/status';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
-const [cursor, sample, checkpoints, readiness] = await Promise.all([
+const [cursor, sample, checkpoints, readiness, starfish] = await Promise.all([
   getCursor(bitcoinNetwork).catch(() => null),
   getChainTipSample(4000),
   statusCheckpoints(),
   protocolReadiness(),
+  Promise.all((["beta","alpha"] as const).map(async network => ({
+    network, head: await protocolHead(network).catch(() => null),
+  }))),
 ]);
 const now = Date.now();
 const indexed = cursor?.lastIndexedHeight ?? null;
@@ -60,6 +64,18 @@ if (readiness.error || report.reason) {
         <div><dt>Last indexed</dt><dd>{cursor ? <time datetime={cursor.updatedAt.toISOString()}>{relativeTime(cursor.updatedAt)} <small>{utc(cursor.updatedAt)}</small></time> : '—'}</dd></div>
       </dl>
     </section>
+    <section class="group"><h2>Starfish indexing</h2><ul class="rows card">
+      {starfish.map(({network,head}) => {
+        const stale = head && now - new Date(head.updated).getTime() > 120000;
+        const caughtUp = head && head.through === head.tip && head.read === head.height;
+        return <li><div><strong><a href={`/starfish?network=${network}`}>Starfish {network}</a></strong>
+          {head && <small>{formatHeight(head.read)} of {formatHeight(head.height)} landings · Ethereum block {formatHeight(head.through)} · {relativeTime(head.updated)}</small>}
+          <small><a href={`/api/starfish/health?network=${network}`}>Health and verification report</a></small>
+        </div><span class="state" data-tone={!head ? "unknown" : stale || !caughtUp ? "warning" : "ok"}>
+          <span class="dot"></span>{!head ? "Unavailable" : stale ? "Stale" : caughtUp ? "Caught up" : "Backfilling"}
+        </span></li>;
+      })}
+    </ul></section>
     {parityEnabled() ? <>
       {groups.map(group => <section class="group"><h2>{group.title}</h2><ul class="rows card">
         {group.items.map(item => {

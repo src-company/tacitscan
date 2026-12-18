@@ -1,0 +1,11 @@
+---
+import { protocolHead } from "../lib/starfish-protocol";
+import { sfUtc, type SfNetwork } from "../lib/starfish-explorer-format";
+interface Props { network: SfNetwork; head?: Awaited<ReturnType<typeof protocolHead>> }
+const head = Astro.props.head === undefined ? await protocolHead(Astro.props.network).catch(() => null) : Astro.props.head;
+---
+{head ? <p class="muted">
+  Indexed through Ethereum block {head.through.toLocaleString("en-US")} · {head.read.toLocaleString("en-US")} Starfish blocks
+  {head.through < head.tip && <> · Catching up to {head.tip.toLocaleString("en-US")}</>}
+  {Date.now() - new Date(head.updated).getTime() > 120000 && <> · Last updated {sfUtc(new Date(head.updated).getTime()/1000)} UTC</>}
+</p> : <p role="status">Waiting for the Starfish index.</p>}

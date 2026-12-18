@@ -1,0 +1,41 @@
+---
+import StarfishProtocol from "../../components/StarfishProtocol.astro";
+import { verificationStats } from "../../lib/starfish-protocol";
+import { shortHex } from "../../lib/format";
+const network = Astro.url.searchParams.get("network") === "alpha" ? "alpha" : "beta";
+Astro.response.headers.set("Cache-Control","no-store");
+const stats = await verificationStats(network).catch(()=>null);
+if (!stats) Astro.response.status = 503;
+const labels: Record<string,string> = {
+  publishedHash:"Published values hash", lists:"List commitments", continuity:"State continuity",
+  accounting:"Pool accounting", independent:"Local SP1 proof check"
+};
+---
+<StarfishProtocol network={network} active="verifiers" title="Verifiers" unavailable={!stats}
+  description="Compare the proof checks required by Ethereum with independent checks performed by Tacitscan.">
+  {stats && <>
+    <h2>On-chain verification</h2>
+    <p class="muted">A successful landing implies acceptance by each verifier required at that point. Participation is reconstructed from contract settings and verifier changes.</p>
+    <div class="card"><table class="list">
+      <thead><tr><th>Verifier</th><th>Current status</th><th>Blocks accepted</th><th>Leg contract</th></tr></thead>
+      <tbody>{stats.legs.map((leg,i) => <tr>
+        <td>#{i} · {leg.name}</td>
+        <td class={leg.enabled ? "pass" : "alert"}>{leg.enabled ? "Enabled" : "Dropped"}</td>
+        <td>{leg.accepted.toLocaleString("en-US")}</td>
+        <td><a class="mono" href={"/address/"+leg.address} title={leg.address}>{shortHex(leg.address,10,8)}</a></td>
+      </tr>)}</tbody>
+    </table></div>
+    <h2>Indexer checks</h2>
+    <p class="muted">Coverage across {stats.blocks.toLocaleString("en-US")} indexed blocks. Unchecked means a result was unavailable. Only SP1 supports local proof verification here.</p>
+    {stats.blocks ? <div class="card"><table class="list">
+      <thead><tr><th>Check</th><th>Passed</th><th>Failed</th><th>Unchecked</th></tr></thead>
+      <tbody>{stats.checks.map(check => <tr>
+        <td>{labels[check.key] ?? check.key}</td>
+        <td class={check.passed ? "pass" : ""}>{check.passed.toLocaleString("en-US")}</td>
+        <td class={check.failed ? "alert" : ""}>{check.failed.toLocaleString("en-US")}</td>
+        <td>{check.unknown.toLocaleString("en-US")}</td>
+      </tr>)}</tbody>
+    </table></div> : <p>No blocks indexed yet.</p>}
+    <p><a href={`/starfish/blocks?network=${network}`}>Inspect individual blocks →</a></p>
+  </>}
+</StarfishProtocol>

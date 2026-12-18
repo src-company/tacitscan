@@ -1,0 +1,62 @@
+---
+import StarfishCoverage from "./StarfishCoverage.astro";
+import Layout from "../layouts/Layout.astro";
+import StarfishNav from "./StarfishNav.astro";
+import { protocolHead, protocolTimeline, type ProtocolCategory } from "../lib/starfish-protocol";
+import { describeEvent, utcTime } from "../lib/starfish-timeline";
+import { shortHex } from "../lib/format";
+
+interface Props {
+  network: "alpha" | "beta";
+  active: ProtocolCategory;
+  title: string;
+  description: string;
+  unavailable?: boolean;
+}
+const {network, active, title, description, unavailable} = Astro.props;
+const cursor = Astro.url.searchParams.get("eventsBefore");
+const head = await protocolHead(network).catch(() => null);
+const timeline = head ? await protocolTimeline(network, active, cursor).catch(() => null) : null;
+const heading = { queue:"Queue payments and skips", leaders:"Seat history", contracts:"Contract activity", verifiers:"Verifier changes" }[active];
+const base = "/starfish/"+active+"?network="+network;
+
+---
+<Layout title={title+" · Starfish · tacitscan"} description={description}>
+  <h1>Starfish {title.toLowerCase()}</h1>
+  <StarfishNav network={network} active={active}/>
+  <section class="sf-protocol">
+    <p>{description}</p>
+    <StarfishCoverage network={network} head={head}/>
+    {unavailable ? <p role="alert">Could not load {title.toLowerCase()}. Try again later.</p> :
+      (head || active === "contracts") && <slot/>}
+    {head && <>
+      <h2 id="timeline">{heading}</h2>
+      {!timeline ? <p role="status">Event history is unavailable.</p> :
+        !timeline.rows.length ? <p class="muted">No matching events in this range.</p> :
+        <div class="card"><table class="list">
+          <thead><tr><th>Time (UTC)</th><th>Event</th><th>Details</th><th>Transaction</th></tr></thead>
+          <tbody>{timeline.rows.map(e => <tr>
+            <td>{utcTime(e.time)}</td>
+            <td>{e.name.replace(/([a-z])([A-Z])/g, "$1 $2")}</td>
+            <td class="summary">
+              {describeEvent(e.name,e.args)}
+              {e.args.height && <> · <a href={`/starfish/block/${e.args.height}?network=${network}`}>#{e.args.height}</a></>}
+            </td>
+            <td><a class="mono" title={e.tx} href={`/starfish/tx/${e.tx}?network=${network}`}>{shortHex(e.tx)}</a></td>
+          </tr>)}</tbody>
+        </table></div>}
+      <nav class="protocol-nav" aria-label="Event history">
+        {timeline?.next && <a href={base+"&eventsBefore="+timeline.next+"#timeline"}>Older events</a>}
+        {cursor && <a href={base+"#timeline"}>Latest events</a>}
+      </nav>
+    </>}
+  </section>
+</Layout>
+<style>
+  .sf-protocol :global(.card) { overflow-x: auto; }
+  .sf-protocol :global(.list) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .sf-protocol :global(.summary) { white-space: normal; min-width: 185px; }
+  .sf-protocol :global(.muted) { color: var(--text-muted); font-size: 13px; }
+  .sf-protocol :global(.pass) { color: var(--green); }
+  .sf-protocol :global(.alert) { color: var(--red); }
+</style>

@@ -1,0 +1,151 @@
+---
+import StarfishNav from "../components/StarfishNav.astro";
+import Layout from "../layouts/Layout.astro";
+import { shortHex } from "../lib/format";
+import { amount, deployments } from "../lib/starfish";
+import { starfish } from "../lib/starfish-queries";
+import { durText, fmtAmt, fmtCount, fmtMean } from "../lib/vendor/starfish.js";
+
+const params = Astro.url.searchParams;
+const network = params.get("network") === "alpha" ? "alpha" : "beta";
+const { address } = deployments[network];
+const data = await starfish(network, Number(params.get("before"))).catch(() => null);
+Astro.response.headers.set("Cache-Control", "no-store");
+if (!data) Astro.response.status = 503;
+const history = data?.history;
+const s = history?.summary;
+const rows = history?.rows ?? [];
+const last = rows.at(-1)?.height;
+const url = "/starfish?network=" + network;
+const metrics = s ? [
+  ["Spends", fmtCount(s.spends)], ["Deposits", fmtCount(s.deposits)], ["Exits", fmtCount(s.exits)],
+  ["Forced in", fmtCount(s.forced)], ["Avg gas to land", s.gasAvg == null ? "—" : fmtCount(s.gasAvg)],
+  ["Proofs accepted", s.proofBlocks === s.blocks && s.proofs != null ? fmtCount(s.proofs) : "—"], ["Spends per block", fmtMean(s.spendsAvg)],
+  ["Gas per spend", s.gasPerSpend == null ? "—" : fmtCount(s.gasPerSpend)],
+] : [];
+const utc = (t: number) => new Date(t * 1000).toISOString().slice(0,19).replace("T", " ");
+---
+<Layout title="Starfish · tacitscan" description="Explore Starfish blocks, public asset pools and protocol activity on Ethereum.">
+  <h1>Starfish</h1>
+  <StarfishNav network={network} active="overview" />
+  <section id="tracker" data-loading={!!history && !history.ready}>
+    <p class="muted">Ethereum mainnet · <a class="mono" href={`/address/${address}`}>{address}</a>
+      {data && <> · At block {fmtCount(data.tip)}{data.finalized != null && <> · Finalized through {fmtCount(data.finalized)}</>} · Indexed {utc(data.updated.getTime()/1000)} UTC</>}
+    </p>
+    {!data ? <p role="alert">Waiting for the Starfish index. Retrying automatically.</p> : (
+      <>
+        <div class="card metrics hero">
+          <div>Latest block<b>#{data.height}</b></div>
+          <div>Since last landing<b title={utc(data.last) + " UTC"}>{data.height ? durText(Date.now()/1000 - data.last) : "—"}</b></div>
+          <div>Notes in the pool<b>{s ? fmtCount(s.notes) : "—"}</b></div>
+          <div>Median interval{s?.gapWindow ? " · last " + s.gapWindow + (s.gapWindow === 1 ? " gap" : " gaps") : ""}<b>{durText(s?.gapMedian)}</b></div>
+        </div>
+        {Date.now() - data.updated.getTime() > 120000 && <p role="status">The indexer is behind. Showing the last saved snapshot.</p>}
+        {!data.history.ready && <p role="status">Indexed {data.history.read} of {data.height} Starfish blocks. Totals appear when the indexer catches up.</p>}
+        <div class="section-title"><h2>Assets</h2><a href={`/starfish/analytics?network=${network}`}>Historical analytics →</a></div>
+        <div class="card scroll">
+          <table class="list">
+            <thead><tr><th>Asset</th><th>In the pool</th><th>Deposited</th><th>Exited</th><th>Leader tips</th><th>Waiting</th><th>Earned</th></tr></thead>
+            <tbody>{data.pools.map((p,i) => (
+              <tr><td><a href={`/starfish/assets/${p.symbol}?network=${network}`}><strong>{p.symbol}</strong></a></td>
+                <td title={amount(p.inChain) + " " + p.symbol}>
+                  {fmtAmt(p.inChain)} <small> / {p.cap}</small>
+                  {p.cap !== "no cap" && <progress max="100" value={p.percent} aria-label={p.symbol + " cap usage"} title={p.percent + "%"}></progress>}
+                </td>
+                {[s?.volume?.in[i], s?.volume?.out[i], s?.volume?.fee[i], p.pending].map(v =>
+                  <td title={v == null ? undefined : amount(v)}>{v == null ? "—" : fmtAmt(v)}</td>)}
+                <td>{p.earned.value}<small class="sub">{p.earned.sub}</small></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+        <p class="muted">Hover over amounts for full precision. Waiting deposits have yet to land.</p>
+        {s && <>
+          <h2>Block statistics</h2>
+          <div class="card metrics">{metrics.map(([label,value]) => <div>{label}<b>{value}</b></div>)}</div>
+          <p class="muted">{s.skipped != null && <>Skipped {fmtCount(s.skipped)} queue entries. </>}<a href={`/starfish/verifiers?network=${network}`}>Verifier coverage</a> distinguishes contract acceptance from independent checks. Gas covers landing transactions only ({s.gasBlocks} of {s.blocks} blocks). Each published nullifier counts as one spend.</p>
+        </>}
+        <h2>Protocol status</h2>
+        <div class="card metrics">
+          {data.legs.map(leg => <div><a href={`/address/${leg.address}`}>{leg.name}</a><b>{leg.enabled ? "Enabled" : "Dropped"}</b></div>)}
+          <div>Forced queue<b>{data.outstanding ? data.outstanding + " waiting" : "Empty"}</b></div>
+          <div>Exits<b>{data.frozen ? "Exodus open" : "Open"}</b></div>
+        </div>
+        <p class="muted">The leader has {durText(data.window)} to land a block, then anyone can.
+          {data.latest && <> Last landed by <a href={`/address/${data.latest}`}>{shortHex(data.latest)}</a>.</>}
+        </p>
+        <div class="section-title"><h2 id="blocks">Landed blocks</h2><a href={`/starfish/blocks?network=${network}`}>All blocks →</a></div>
+        {!data.height && <p>No blocks have landed yet.</p>}
+        {!!rows.length && <div class="card scroll">
+          <table class="list">
+            <thead><tr><th>Starfish</th><th>Time (UTC)</th><th>Spends</th><th>Notes</th><th>Deposits</th><th>Exits</th><th>Gas</th><th>Transaction</th></tr></thead>
+            <tbody>{rows.map(r => (
+              <tr>
+                <td><a href={`/starfish/block/${r.height}?network=${network}`}>#{r.height}</a><details id={`block-${r.height}`}><summary>Details</summary>
+                  <div class="detail">
+                    Ethereum <a href={`https://etherscan.io/block/${r.block}`}>#{r.block}</a> · Submitted by <a href={`/address/${r.by}`}>{shortHex(r.by)}</a>
+                    {r.detail && <p>Forced in {r.detail.forced ?? "—"} · Skipped {r.detail.skipped} · Tip records {r.detail.fees}</p>}
+                    {r.detail && data.pools.map((p,i) => {
+                      const v = r.detail.vol;
+                      if (v.in[i] === "0" && v.out[i] === "0" && v.fee[i] === "0") return null;
+                      return <p><a href={`/starfish/assets/${p.symbol}?network=${network}`}><strong>{p.symbol}</strong></a> · In {amount(v.in[i]!)} · Out {amount(v.out[i]!)} · Tips {amount(v.fee[i]!)}</p>;
+                    })}
+                    State <code>{r.state}</code>Note root <code>{r.noteRoot}</code>Public values hash <code>{r.words}</code>
+                  </div>
+                </details></td>
+                <td>{utc(r.time)}</td>
+                <td>{r.detail?.spends ?? "—"}</td><td>{r.detail?.notes ?? "—"}</td><td>{r.detail?.deposits ?? "—"}</td><td>{r.detail?.exits ?? "—"}</td>
+                <td>{r.detail?.gas ? fmtCount(r.detail.gas) : "—"}</td>
+                <td><a href={`/starfish/tx/${r.tx}?network=${network}`}>{shortHex(r.tx)}</a></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>}
+        <nav class="protocol-nav" aria-label="Block history">
+          {last && last > 1 && <a href={url + "&before=" + last + "#blocks"}>Older blocks</a>}
+          {rows[0] && rows[0].height < data.history.read && <a href={url + "#blocks"}>Latest blocks</a>}
+        </nav>
+      </>
+    )}
+  </section>
+</Layout>
+<script>
+  const interval = () => document.querySelector('#tracker[data-loading="true"]') ? 2000 : 13000;
+  async function refresh() {
+    const current = document.querySelector<HTMLElement>("#tracker");
+    if (!current) return;
+    try {
+      if (document.hidden || current.querySelector("details[open], :focus") || window.getSelection()?.toString()) return;
+      const response = await fetch(location.href, { signal: AbortSignal.timeout(15000) });
+      if (!response.ok) return;
+      const next = new DOMParser().parseFromString(await response.text(), "text/html").querySelector("#tracker");
+      if (next && !current.querySelector("details[open], :focus") && !window.getSelection()?.toString()) {
+        const scroll = Array.from(current.querySelectorAll(".scroll"), el => el.scrollLeft);
+        current.replaceWith(next);
+        next.querySelectorAll(".scroll").forEach((el,i) => el.scrollLeft = scroll[i] ?? 0);
+      }
+    } catch { /* Keep the previous snapshot during transient network failures. */ }
+    finally {
+      setTimeout(refresh, interval());
+    }
+  }
+  setTimeout(refresh, interval());
+</script>
+<style>
+  .section-title {display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:13px;}
+  .card { padding: 0; overflow: hidden; }
+  .scroll { overflow-x: auto; }
+  .mono, code { overflow-wrap: anywhere; }
+  .metrics { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 1px; background: var(--border); }
+  .metrics div { padding: 16px; font-size: 13px; color: var(--text-secondary); background: var(--bg); }
+  .metrics b { display: block; margin-top: 6px; color: var(--text); font: 600 17px var(--mono); }
+  .hero b { font-size: 22px; }
+  small, .muted { color: var(--text-muted); font-size: 12px; }
+  .sub, progress, code { display: block; margin-top: 4px; }
+  progress { height: 5px; width: 100%; accent-color: var(--accent); }
+  summary {font-size:12px; cursor: pointer; color: var(--link); }
+  .detail { white-space: normal; width: min(330px,68vw); padding: 12px 0; }
+  code { margin-bottom: 8px; }
+  th, td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  @media(max-width: 740px) { .metrics { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+</style>

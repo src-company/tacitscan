@@ -208,3 +208,56 @@ share one load. Recent block counts query only the displayed blocks. Chain-tip
 refreshes no longer hold a page render for the remote timeout. These caches can
 introduce their stated display delays; readiness and validation results are not
 included in the homepage cache. No extra service or compute plan is introduced.
+
+### Starfish history
+
+The Node indexer runs separate Ethereum mainnet scans for Starfish beta and alpha
+when `EVM_INDEXING_ENABLED=true` and `EVM_RPC_URL_1` (or `RPC_ETH`) is set.
+The standard worker rollout applies migrations 0017 and 0018 before
+starting the scans. Use the same PostgreSQL database for the frontend and worker.
+The optional Rust worker does not run the Starfish scans.
+
+Each scan starts at the contract deployment, checks the published values against
+the landing commitment, and commits a range of up to 2,000 Ethereum blocks at
+a time. `starfish_blocks` stores one row per contract and Starfish height with
+its public activity and cumulative totals. Asset quantities are decimal strings
+in units of 10^-8 tokens. Raw receipts and memos are discarded. A failed range
+leaves the prior checkpoint intact. After a reorg the worker resumes from the
+latest surviving landing or snapshot and atomically replaces the orphaned suffix.
+`starfish_events` holds public events by transaction and log index. The worker
+samples `starfish_snapshots` at landings and configuration changes, retaining
+hourly samples during quiet periods. Historical calls need an archive endpoint
+for full coverage. If unavailable, published pool data is marked separately
+and unavailable prices and queue values remain unknown.
+
+The Starfish page reads the last saved snapshot and 20 landings from PostgreSQL.
+Totals appear after backfill catches up. Check progress with
+
+```sql
+SELECT deployment, height AS indexed_height, snapshot->>'height' AS chain_height,
+       scanned_through, snapshot->>'tip' AS ethereum_tip, updated_at
+FROM starfish_cursors;
+```
+
+From `indexer/`, run `node --import tsx --test tests/starfish*.test.mjs`.
+Set `TEST_DATABASE_URL` to a disposable PostgreSQL database to include the
+transaction and restart test. It uses temporary tables on a single connection.
+
+Use the [public API](docs/starfish-api.md) for JSON, including
+`/api/starfish/health?network=beta`. See [verification](docs/starfish-verification.md)
+for automatic checks and standalone SP1 and Ziren replay.
+
+For a one-off sync with a migrated database, run these commands from `indexer/`
+with `DATABASE_URL` and a mainnet `EVM_RPC_URL_1` set. Multiple providers can
+be specified as a comma-separated list. The same commands apply to alpha.
+
+```sh
+pnpm replay:starfish --network beta
+pnpm replay:starfish --network beta --apply
+```
+
+The first command previews the range. The second resumes to the head observed
+at startup. Add `--to ETHEREUM_BLOCK_NUMBER` to target a fixed block with an archive provider. For a full rebuild stop the writer first and add `--replay` to
+both commands. The first committed batch replaces the prior deployment history.
+If interrupted, resume with `--apply` alone. Restart the normal worker after
+the replay so that new Ethereum blocks are indexed.

@@ -1,3 +1,4 @@
+import { runStarfish } from "./starfish.js";
 import { runAcceptedState } from './accepted-state.js';
 import { runEvmIndexer } from './evm.js';
 import { runReferences } from './reference.js';
@@ -48,6 +49,7 @@ if (process.env.REFERENCE_INDEXING_ENABLED === 'true') extensions.push(runRefere
 if (process.env.EVM_INDEXING_ENABLED === 'true') for (const chain of [1,8453,4663]) {
   const url=process.env[`EVM_RPC_URL_${chain}`];
   if(url) extensions.push(runEvmIndexer(chain,url));
+  if (chain === 1 && url) extensions.push(runStarfish(url));
 }
 Promise.all([
   ...extensions,

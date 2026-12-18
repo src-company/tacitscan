@@ -15,6 +15,7 @@
     "smoke": "tsx scripts/smoke-decode.ts",
     "replay": "node --enable-source-maps dist/replay.js",
     "parity:check": "node --enable-source-maps dist/check-readiness.js",
+    "replay:starfish": "tsx scripts/replay-starfish.ts",
     "replay:evm": "node --enable-source-maps dist/replay-evm.js"
   },
   "dependencies": {

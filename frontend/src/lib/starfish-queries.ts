@@ -1,0 +1,107 @@
+import { sql } from "drizzle-orm";
+import { db } from "../db";
+import { deployments } from "./starfish";
+import { capPct, fmtCap, yieldTiles } from "./vendor/starfish.js";
+
+interface Pool {
+  symbol: string;
+  inChain: string;
+  pending: string;
+  pool: string;
+  shares: string;
+  cap: string;
+}
+interface Snapshot {
+  tip: number;
+  safe?: number | null;
+  finalized?: number | null;
+  usd?: {source: string; prices: Record<string, number>} | null;
+  height: number;
+  last: number;
+  outstanding: number;
+  frozen: boolean;
+  window: number;
+  pools: Pool[];
+  legs: { address: string; name: string; enabled: boolean }[];
+}
+interface Counts {
+  spends: number;
+  notes: number;
+  deposits: number;
+  exits: number;
+  forced: number;
+  fees: number;
+}
+type Flow = Record<"in" | "out" | "fee", string[]>;
+interface Landing {
+  height: number;
+  time: number;
+  by: string;
+  block: number;
+  tx: string;
+  state: string;
+  noteRoot: string;
+  words: string;
+  detail: Counts & { skipped: number; gas: number | null; vol: Flow };
+}
+interface Summary extends Counts {
+  blocks: number;
+  skipped?: number;
+  proofs?: number;
+  proofBlocks?: number;
+  volume: Flow;
+  gapWindow: number;
+  gapMedian: number | null;
+  gasAvg: number | null;
+  gasBlocks: number;
+  gasPerSpend: number | null;
+  spendsAvg: number;
+}
+
+// One statement gives pagination, totals and contract state the same MVCC snapshot.
+export async function starfish(network: keyof typeof deployments, before: number) {
+  const address = deployments[network].address;
+  const cursor = Number.isSafeInteger(before) && before > 1 && before <= 2147483647 ? before : null;
+  const [row] = await db.execute<{
+    snapshot: Snapshot;
+    read: number;
+    latest: string | null;
+    summary: Summary | null;
+    rows: Landing[];
+    updated: string;
+    scanned: number;
+  }>(sql`
+    SELECT c.snapshot, c.height AS read, c.scanned_through AS scanned, c.updated_at AS updated,
+           last_block.landing->>'by' AS latest, last_block.cumulative AS summary,
+           COALESCE((
+             SELECT jsonb_agg(p.landing ORDER BY p.height DESC)
+             FROM (
+               SELECT b.height, b.landing FROM starfish_blocks b
+               WHERE b.deployment = c.deployment
+                 AND b.height < COALESCE(${cursor}::integer, 2147483647)
+               ORDER BY b.height DESC LIMIT 20
+             ) p
+           ), '[]'::jsonb) AS rows
+    FROM starfish_cursors c
+    LEFT JOIN starfish_blocks last_block
+      ON last_block.deployment = c.deployment AND last_block.height = c.height
+    WHERE c.deployment = ${address}
+  `);
+  if (!row) return null;
+  const snapshot = row.snapshot;
+  const yields = yieldTiles(snapshot.pools);
+  const pools = snapshot.pools.map((p, i) => ({
+    ...p,
+    cap: fmtCap(p.cap),
+    percent: capPct(p.inChain, p.cap),
+    earned: yields[i]!,
+  }));
+  const ready = row.read === snapshot.height && row.scanned === snapshot.tip;
+  return {
+    ...snapshot,
+    pools,
+    updated: new Date(row.updated),
+    latest: row.latest,
+    history: { read: row.read, rows: row.rows, summary: ready ? row.summary : null, ready },
+  };
+}

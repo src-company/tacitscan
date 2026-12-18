@@ -1,11 +1,13 @@
 // Drizzle schema for tacitscan.
 // SOURCE OF TRUTH. Mirrored to frontend/src/schema.ts — keep in sync.
+import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
   customType,
   index,
   integer,
+  jsonb,
   pgTable,
   primaryKey,
   text,
@@ -236,3 +238,58 @@ export type Commitment = typeof commitments.$inferSelect;
 export type Disclosure = typeof disclosures.$inferSelect;
 export type Block = typeof blocks.$inferSelect;
 export type TxAddress = typeof txAddresses.$inferSelect;
+
+// Ethereum mainnet, keyed by the Starfish contract address (alpha or beta).
+export const starfishBlocks = pgTable("starfish_blocks", {
+  deployment: text("deployment").notNull(),
+  height: integer("height").notNull(),
+  ethBlock: integer("eth_block").notNull(),
+  blockHash: text("block_hash").notNull(),
+  txHash: text("tx_hash").notNull(),
+  landing: jsonb("landing").notNull(),
+  cumulative: jsonb("cumulative").notNull(),
+}, t => [
+  primaryKey({ columns: [t.deployment, t.height] }),
+  index("starfish_blocks_tx").on(t.txHash),
+]);
+
+export const starfishCursors = pgTable("starfish_cursors", {
+  deployment: text("deployment").primaryKey(),
+  scannedThrough: integer("scanned_through").notNull(),
+  blockHash: text("block_hash").notNull(),
+  height: integer("height").notNull(),
+  snapshot: jsonb("snapshot").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const starfishEvents = pgTable("starfish_events", {
+  deployment: text("deployment").notNull(),
+  ethBlock: integer("eth_block").notNull(),
+  blockHash: text("block_hash").notNull(),
+  txHash: text("tx_hash").notNull(),
+  logIndex: integer("log_index").notNull(),
+  eventName: text("event_name").notNull(),
+  contract: text("contract").notNull(),
+  blockTime: integer("block_time").notNull(),
+  args: jsonb("args").notNull(),
+}, t => [
+  primaryKey({ columns: [t.deployment, t.txHash, t.logIndex] }),
+  index("starfish_events_page").on(t.deployment, t.ethBlock.desc(), t.logIndex.desc()),
+  index("starfish_events_kind").on(t.deployment, t.eventName, t.ethBlock.desc(), t.logIndex.desc()),
+  index("starfish_events_tx").on(t.txHash),
+  index("starfish_events_deposit").on(t.deployment, sql`(${t.args}->>'depositKey')`, t.ethBlock.desc(), t.logIndex.desc())
+    .where(sql`${t.eventName} IN ('Deposited','Reclaimed')`),
+  index("starfish_events_publications").using("gin", sql`(${t.args}->'deposits') jsonb_path_ops`)
+    .where(sql`${t.eventName}='Published'`),
+]);
+
+export const starfishSnapshots = pgTable("starfish_snapshots", {
+  deployment: text("deployment").notNull(),
+  ethBlock: integer("eth_block").notNull(),
+  blockHash: text("block_hash").notNull(),
+  blockTime: integer("block_time").notNull(),
+  snapshot: jsonb("snapshot").notNull(),
+}, t => [
+  primaryKey({ columns: [t.deployment, t.ethBlock] }),
+  index("starfish_snapshots_time").on(t.deployment, t.blockTime.desc()),
+]);

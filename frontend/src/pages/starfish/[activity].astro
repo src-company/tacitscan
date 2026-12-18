@@ -1,0 +1,55 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import StarfishCoverage from "../../components/StarfishCoverage.astro";
+import StarfishNav from "../../components/StarfishNav.astro";
+import StarfishActivity from "../../components/StarfishActivity.astro";
+import { sfActivity } from "../../lib/starfish-explorer";
+import { sfSymbols, sfUrl, parseSfCursor, type SfKind } from "../../lib/starfish-explorer-format";
+
+const section=Astro.params.activity;
+if(section!=="deposits" && section!=="exits") return new Response("Starfish page not found",{status:404});
+const params=Astro.url.searchParams;
+const network=params.get("network")==="alpha"?"alpha":"beta";
+const tabs:SfKind[]=section==="deposits"?["deposits","reclaims"]:["exits","tips","withdrawals","exodus"];
+const labels={deposits:"Deposits",reclaims:"Reclaims",exits:"Exits",tips:"Leader tips",withdrawals:"Withdrawals",exodus:"Exodus"};
+const intro={
+  deposits:"Outcomes use matching public deposit keys. Unresolved deposits may still be waiting, or their reclaim may have no indexed key.",
+  reclaims:"Deposits returned to their refund address before inclusion in a Starfish block.",
+  exits:"User exit records published by landed blocks. Leader tips are shown separately.",
+  tips:"Published exit records paid to the address that landed the block, classified as tips by the tracker.",
+  withdrawals:"Public payouts can include exits, tips, refunds and other credits. A withdrawal may settle several credits.",
+  exodus:"Public credits from emergency exits. A separate withdrawal pays out each accumulated balance.",
+};
+const kind=tabs.find(t=>t===params.get("view"))??section;
+const cursor=params.get("cursor");
+const id=params.get("asset")??undefined;
+if ((cursor!==null&&!parseSfCursor(cursor)) || (id!==undefined&&!/^[1-4]$/.test(id))) return new Response("Invalid Starfish filters",{status:400});
+const result=await sfActivity(network,kind,cursor,25,id).catch(()=>null);
+if(!result) Astro.response.status=503;
+Astro.response.headers.set("Cache-Control","no-store");
+const link=(tab:SfKind,asset?:string)=>sfUrl(network,section)+"&view="+tab+(asset?"&asset="+asset:"");
+---
+<Layout title={`Starfish ${labels[kind]} · tacitscan`}>
+  <h1>Starfish {labels[section].toLowerCase()}</h1>
+  <StarfishNav network={network} active={section}/>
+  <StarfishCoverage network={network}/>
+  <nav class="protocol-nav" aria-label="Activity type">
+    {tabs.map(t=><a href={link(t,id)} aria-current={t===kind?"page":undefined}>{labels[t]}</a>)}
+  </nav>
+  <p class="muted">{intro[kind]}</p>
+  <nav class="filters" aria-label="Filter by asset">
+    <a href={link(kind)} aria-current={!id?"true":undefined}>All assets</a>
+    {sfSymbols.map((symbol,i)=><a href={link(kind,String(i+1))} aria-current={id===String(i+1)?"true":undefined}>{symbol}</a>)}
+  </nav>
+  {!result ? <p role="alert">The Starfish index is unavailable.</p> :
+    result.rows.length?<StarfishActivity rows={result.rows} network={network} kind={kind}/>:<p>No indexed records match these filters.</p>}
+  <nav class="protocol-nav" aria-label="Browse activity">
+    {cursor && <a href={link(kind,id)}>Latest</a>}
+    {result?.next && <a href={link(kind,id)+"&cursor="+result.next}>Older</a>}
+  </nav>
+</Layout>
+<style>
+  .filters { display:flex; flex-wrap:wrap; gap:6px; margin:16px 0; }
+  .filters a { padding:5px 10px; font-size:13px; border:1px solid var(--border); border-radius:5px; }
+  .filters a[aria-current] { color:var(--text); background:var(--bg-hover); font-weight:600; }
+</style>

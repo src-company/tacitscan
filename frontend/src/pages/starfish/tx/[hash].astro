@@ -1,0 +1,87 @@
+---
+import Layout from "../../../layouts/Layout.astro";
+import StarfishNav from "../../../components/StarfishNav.astro";
+import { sfTransaction } from "../../../lib/starfish-explorer";
+import { sfFinality, sfSymbol, sfUrl, sfUtc, sfValue } from "../../../lib/starfish-explorer-format";
+import { contracts } from "../../../lib/starfish-contracts";
+import { shortHex } from "../../../lib/format";
+const network=Astro.url.searchParams.get("network")==="alpha"?"alpha":"beta";
+const path=(slug:string)=>sfUrl(network,slug);
+const hash=Astro.params.hash?.toLowerCase();
+if (!hash||!/^0x[0-9a-f]{64}$/.test(hash)) return new Response("Invalid Ethereum transaction hash",{status:400});
+const tx=await sfTransaction(network,hash).catch(()=>null);
+const first=tx?.events[0];
+const landing=tx?.landings[0];
+const eth=first?.eth_block??landing?.block;
+const time=first?.block_time??landing?.time;
+if (!eth) Astro.response.status=tx===null?503:404;
+Astro.response.headers.set("Cache-Control","no-store");
+const recordList=(v:unknown):Record<string,string>[]=>Array.isArray(v)?v:[];
+---
+<Layout title={`Starfish transaction ${shortHex(hash)} · tacitscan`}>
+  <h1>Starfish transaction</h1>
+  <StarfishNav network={network} active="blocks"/>
+  <p class="mono" style="overflow-wrap:anywhere">{hash}</p>
+  <p><a href={`https://etherscan.io/tx/${hash}`}>View on Etherscan ↗</a></p>
+  {!tx || !eth || !time ? <p role="status">{tx===null?"The Starfish index is unavailable.":"No Starfish events indexed for this transaction on this deployment."}</p> : <>
+    <div class="card card-pad">
+      <dl class="kv">
+        <dt>Ethereum block</dt><dd><a href={`https://etherscan.io/block/${eth}`}>#{eth}</a> · {sfFinality(eth,tx.head)}</dd>
+        <dt>Time (UTC)</dt><dd>{sfUtc(time)}</dd>
+        <dt>Starfish events</dt><dd>{tx.events.length}</dd>
+        {!!tx.landings.length && <><dt>Blocks landed</dt><dd>{tx.landings.map(b=><a href={path("block/"+b.height)}>#{b.height} </a>)}</dd></>}
+      </dl>
+    </div>
+    {tx.events.map(e=>{
+      const contract=contracts[network].find(c=>c.addr===e.contract);
+      const leader=tx.landings.find(b=>String(b.height)===e.args.height)?.by;
+      const asset=sfSymbol(String(e.args.assetId));
+      const scalar=Object.entries(e.args).filter(([key,v])=>!Array.isArray(v)&&v!=null&&typeof v!=="object"&&key!=="assetId");
+      return <section id={`log-${e.log_index}`}>
+        <h2>{e.event_name} <small>Log {e.log_index}</small></h2>
+        <div class="card">
+          <div class="card-pad">
+            <a href={`/address/${e.contract}`} title={e.contract}>{contract?.name??shortHex(e.contract)}</a>
+            <dl class="kv">
+              {scalar.map(([key,v])=>{
+                const value=String(v);
+                const monetary=key==="amount"&&["Deposited","Reclaimed","Withdrawn","Exited"].includes(e.event_name);
+                return <><dt>{key.replace(/([A-Z])/g," $1").toLowerCase()}</dt><dd class="mono">{
+                  key==="height"?<a href={path("block/"+value)}>#{value}</a>:
+                  key==="asset"?<a href={path("assets/"+asset)} title={value}>{asset}</a>:
+                  monetary?sfValue(value,["Withdrawn","Exited"].includes(e.event_name))+" "+asset:
+                  /^0x[0-9a-f]{40}$/i.test(value)?<a href={`/address/${value}`}>{value}</a>:value
+                }</dd></>;
+              })}
+            </dl>
+          </div>
+          {(["deposits","exits"] as const).map(k=>{
+            const items=recordList(e.args[k]);
+            return !!items.length && <div class="scroll">
+              <table class="list">
+                <thead><tr><th>Record</th><th>Asset</th><th>Amount</th><th>{k==="deposits"?"Refund address":"Recipient"}</th>{k==="deposits"&&<th>Deposit key</th>}</tr></thead>
+                <tbody>{items.map((item,i)=>{
+                  const address=item.to??item.refund;
+                  return <tr>
+                    <td>{k==="deposits"?"Deposit":address===leader?"Leader tip":"Exit"} #{i+1}</td>
+                    <td>{sfSymbol(item.assetId)}</td><td class="mono">{sfValue(item.amount)}</td>
+                    <td>{address&&<a class="mono" href={`/address/${address}`} title={address}>{shortHex(address)}</a>}</td>
+                    {k==="deposits"&&<td class="mono" title={item.depositKey}>{shortHex(item.depositKey)}</td>}
+                  </tr>;
+                })}</tbody>
+              </table>
+            </div>;
+          })}
+        </div>
+        <details><summary>Indexed public fields</summary><pre>{JSON.stringify(e.args,null,2)}</pre></details>
+      </section>;
+    })}
+  </>}
+</Layout>
+<style>
+  section { scroll-margin-top: 60px; }
+  small { color:var(--text-muted); font-weight:400; }
+  .scroll,pre { overflow:auto; max-height:420px; }
+  summary { cursor:pointer; color:var(--link); font-size:13px; margin-top:8px; }
+  dt { text-transform:capitalize; }
+</style>

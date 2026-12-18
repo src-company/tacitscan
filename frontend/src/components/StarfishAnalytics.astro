@@ -1,0 +1,149 @@
+---
+import Layout from "../layouts/Layout.astro";
+import StarfishNav from "./StarfishNav.astro";
+import StarfishChart from "./StarfishChart.astro";
+import { analytics } from "../lib/starfish-analytics-queries";
+import { period,ranges,symbols,units,type SymbolName } from "../lib/starfish-analytics";
+import { durText } from "../lib/vendor/starfish.js";
+
+interface Props { symbol?: SymbolName }
+const {symbol} = Astro.props;
+const network = Astro.url.searchParams.get("network")==="alpha"?"alpha":"beta";
+const range = period(Astro.url.searchParams.get("range") ?? "24h");
+const data = await analytics(network,range).catch(()=>null);
+if (!data) Astro.response.status=503;
+Astro.response.headers.set("Cache-Control",data?"public, max-age=30":"no-store");
+const url = (asset?:SymbolName,r:string=range)=>"/starfish/"+(asset?"assets/"+asset:"analytics")+"?network="+network+"&range="+r;
+const peer = network==="alpha"?"Beta":"Alpha";
+const num = (n:number|null,places=2)=>n==null?"—":n.toLocaleString("en-US",{maximumFractionDigits:places});
+const usd = (n:number|null)=>n==null?"—":"$"+num(n);
+const duration = (n:number|null)=>n==null?"—":durText(n);
+const stamp = (n:number)=>new Date(n*1000).toISOString().slice(0,16).replace("T"," ");
+const summary = data?.summary;
+const series = data?.series ?? [];
+const times = series.map(p=>stamp(p.from).slice(0,range==="24h"?16:10));
+const selected = symbol?symbols.indexOf(symbol):-1;
+const asset = summary?.assets[selected];
+const history = selected>=0?series.map(p=>p.assets[selected]!):[];
+const amountFields = ["held","deposited","exited","net","tips","migrated","pending"] as const;
+const fieldLabels = ["Pool balance","Deposited","User exits","Net deposits","Leader tips","Migrated out","Waiting deposits"];
+const totalUsd = summary?.tvlUsd != null;
+const title = symbol?"Starfish · "+symbol:"Starfish analytics";
+---
+<Layout title={title+" · tacitscan"} description="Public Starfish pool activity, deposit timing and landing costs.">
+  <h1>{title}</h1>
+  <StarfishNav network={network} active="analytics"/>
+  <div class="tools">
+    <nav aria-label="Analytics view">
+      <a href={url()} aria-current={!symbol?"page":undefined}>All assets</a>
+      {symbols.map(s=><a href={url(s)} aria-current={symbol===s?"page":undefined}>{s}</a>)}
+    </nav>
+    <nav aria-label="Time range">
+      {Object.keys(ranges).map(r=><a href={url(symbol,r)} aria-current={range===r?"true":undefined}>{r==="all"?"All":r.toUpperCase()}</a>)}
+    </nav>
+  </div>
+  {data && summary ? <>
+    <p class="muted">{stamp(data.from)} – {stamp(data.to)} UTC · Ethereum block {num(data.tip)} · <a href={`/api/starfish/analytics?network=${network}&range=${range}`}>View JSON</a></p>
+    {!data.caughtUp && <p role="status">Partial history · {data.height} of {data.targetHeight} blocks indexed. Figures end at the last indexed sample.</p>}
+    {data.caughtUp && Date.now()/1000-data.to>120 && <p role="status">The last indexed sample is more than two minutes old.</p>}
+    {asset && symbol ? <>
+      <div class="stats card">
+        <div>In the pool<b>{units(asset.held)}</b></div>
+        <div>Estimated USD<b>{usd(asset.usd)}</b></div>
+        <div>Pool cap<b>{asset.unlimited?"Uncapped":units(asset.cap)}</b></div>
+        <div>Earned since launch<b>{asset.earnedPct==null?"—":num(asset.earnedPct,6)+"%"}</b></div>
+      </div>
+      <div class="stats card">
+        <div>Deposited<b>{units(asset.deposited)}</b></div>
+        <div>User exits<b>{units(asset.exited)}</b></div>
+        <div>Leader tips<b>{units(asset.tips)}</b></div>
+        <div>Net deposits<b>{units(asset.net)}</b></div>
+      </div>
+      <h2>Pool and flows</h2>
+      <p class="muted">Amounts in {symbol}. Net deposits subtract user exits. Tips and migrations are separate. Share price includes the pool’s virtual offset. Earned tracks the share price against its opening value of one.</p>
+      <div class="plots">
+        {amountFields.map((field,i)=><StarfishChart title={fieldLabels[i]!} times={times} line={field==="held"||field==="pending"} values={history.map(p=>p[field]==null?null:Number(p[field])/1e8)} labels={history.map(p=>units(p[field]))}/>)}
+        <StarfishChart title="Cap used" times={times} line unit="%" values={history.map(p=>p.utilization)}/>
+        <StarfishChart title="Value per share" times={times} line values={history.map(p=>p.sharePrice)} labels={history.map(p=>num(p.sharePrice,9))}/>
+        <StarfishChart title="Earned since launch" times={times} line unit="%" values={history.map(p=>p.earnedPct)} labels={history.map(p=>num(p.earnedPct,7))}/>
+        <StarfishChart title="Estimated pool value" times={times} line unit="USD" values={history.map(p=>p.usd)}/>
+        <StarfishChart title="Median deposit wait" times={times} unit="s" values={history.map(p=>p.medianWait)}/>
+      </div>
+      <h2>Deposit timing and migrations</h2>
+      <div class="stats card">
+        <div>Matched deposits<b>{num(asset.matched)}</b></div>
+        <div>Median wait<b>{duration(asset.medianWait)}</b></div>
+        <div>95th percentile wait<b>{duration(asset.p95Wait)}</b></div>
+        <div>Moved to {peer}<b>{units(asset.toPeer)}</b></div>
+      </div>
+    </> : <>
+      <div class="stats card">
+        <div>{totalUsd?"Estimated TVL":"Priced assets only"}<b>{usd(summary.tvlUsd ?? summary.pricedSubtotalUsd)}</b></div>
+        <div>Blocks landed<b>{num(summary.blocks)}</b></div>
+        <div>Notes created<b>{num(summary.notes)}</b></div>
+        <div>Published nullifiers<b>{num(summary.spends)}</b></div>
+      </div>
+      <h2>Asset flows</h2>
+      <div class="card scroll">
+        <table class="list">
+          <thead><tr><th>Asset</th><th>In the pool</th><th>Est. USD</th><th>Deposited</th><th>User exits</th><th>Net deposits</th><th>Leader tips</th><th>To {peer}</th></tr></thead>
+          <tbody>{summary.assets.map(p=><tr>
+            <td><a href={url(p.symbol)}>{p.symbol}</a></td><td>{units(p.held)}</td><td>{usd(p.usd)}</td>
+            <td>{units(p.deposited)}</td><td>{units(p.exited)}</td><td>{units(p.net)}</td>
+            <td>{units(p.tips)}</td><td>{units(p.toPeer)}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+      <p class="muted">All flows use the asset’s own units. Net deposits equal landed deposits minus user exits. Select an asset for cap and share price history.</p>
+      <h2>Pool activity</h2>
+      <div class="plots">
+        <StarfishChart title="Estimated TVL · fully priced samples" times={times} line values={series.map(p=>p.tvlUsd)} unit="USD"/>
+        <StarfishChart title="Landed blocks" times={times} values={series.map(p=>p.blocks)}/>
+        <StarfishChart title="Notes created" times={times} values={series.map(p=>p.notes)}/>
+        <StarfishChart title="Spends · published nullifiers" times={times} values={series.map(p=>p.spends)}/>
+        <StarfishChart title="Deposits included" times={times} values={series.map(p=>p.deposits)}/>
+        <StarfishChart title="User exit records" times={times} values={series.map(p=>p.exits)}/>
+      </div>
+      <h2>Throughput and costs</h2>
+      <div class="stats card">
+        <div>Median interval<b>{duration(summary.medianGap)}</b></div>
+        <div>95th percentile interval<b>{duration(summary.p95Gap)}</b></div>
+        <div>Spends per block<b>{num(summary.spendsPerBlock)}</b></div>
+        <div>Gas per spend<b>{num(summary.gasPerSpend,0)}</b></div>
+      </div>
+      <div class="plots">
+        <StarfishChart title="Median interval" times={times} unit="s" values={series.map(p=>p.medianGap)}/>
+        <StarfishChart title="95th percentile interval" times={times} unit="s" values={series.map(p=>p.p95Gap)}/>
+        <StarfishChart title="Gas used to land blocks" times={times} values={series.map(p=>p.gas)}/>
+        <StarfishChart title="Landing transaction costs" times={times} unit="ETH" values={series.map(p=>p.feeWei==null?null:Number(p.feeWei)/1e18)} labels={series.map(p=>units(p.feeWei,18))}/>
+        <StarfishChart title="Gas per spend" times={times} values={series.map(p=>p.gasPerSpend)}/>
+        <StarfishChart title="Spends per block" times={times} values={series.map(p=>p.spendsPerBlock)}/>
+      </div>
+      <p class="muted">Gas covers {summary.gasBlocks} of {summary.blocks} landings. {summary.feeWei != null && <>Recorded costs total {units(summary.feeWei,18)} ETH across {summary.feeBlocks} landings. </>}Separate proof settlement transactions are excluded.</p>
+      <h2>Deposit inclusion</h2>
+      <div class="card scroll">
+        <table class="list">
+          <thead><tr><th>Asset</th><th>Matched deposits</th><th>Median wait</th><th>95th percentile</th></tr></thead>
+          <tbody>{summary.assets.map(p=><tr><td><a href={url(p.symbol)}>{p.symbol}</a></td><td>{num(p.matched)}</td><td>{duration(p.medianWait)}</td><td>{duration(p.p95Wait)}</td></tr>)}</tbody>
+        </table>
+      </div>
+    </>}
+    <p class="muted">Wait measures the time from a public deposit to its inclusion, matched by deposit key. Cross-deployment totals count only explicit migrations to {peer}. No private transfers are linked.</p>
+    <p class="muted">{range==="24h"?"Hourly":"Daily"} buckets use UTC. The first and last can be partial. Balances use the last observation in each bucket. Gaps indicate missing observations. Move across a chart or use the arrow keys to inspect values.</p>
+    <p class="muted">{summary.quoteSource?"Latest USD source · "+summary.quoteSource+". ":""}USD estimates require a quote from the same snapshot. Total TVL requires a price for every asset with a positive balance.</p>
+  </> : <p role="status">Analytics are unavailable until the Starfish index catches up. <a href={url(symbol,range)}>Retry</a></p>}
+</Layout>
+<style>
+  .tools, nav { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .tools { justify-content:space-between; gap:12px; }
+  nav a { padding:5px 10px; font-size:13px; border-radius:5px; color:var(--text-secondary); }
+  nav a[aria-current] { color:var(--link); background:var(--blue-bg); font-weight:600; }
+  .stats,.plots { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:12px 0; }
+  .stats { grid-template-columns:repeat(4,minmax(0,1fr)); gap:1px; background:var(--border); }
+  .stats div { padding:16px; background:var(--bg); font-size:13px; color:var(--text-secondary); }
+  .stats b { display:block; overflow-wrap:anywhere; margin-top:4px; font:600 18px var(--mono); color:var(--text); }
+  .muted { font-size:13px; color:var(--text-secondary); }
+  .scroll { overflow-x:auto; }
+  td,th { white-space:nowrap; font-variant-numeric:tabular-nums; }
+  @media(max-width:760px) { .stats { grid-template-columns:repeat(2,minmax(0,1fr)); } .plots { grid-template-columns:1fr; } }
+</style>

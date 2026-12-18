@@ -1,0 +1,23 @@
+---
+import StarfishProtocol from "../../components/StarfishProtocol.astro";
+import { contracts } from "../../lib/starfish-contracts";
+import { deployments } from "../../lib/starfish";
+const network = Astro.url.searchParams.get("network") === "alpha" ? "alpha" : "beta";
+Astro.response.headers.set("Cache-Control","no-store");
+const start = deployments[network].start;
+---
+<StarfishProtocol network={network} active="contracts" title="Contracts"
+  description="Ethereum mainnet contracts for this deployment, with source code and public activity.">
+  <h2>Deployment registry</h2>
+  <p class="muted">The chain contract was deployed at Ethereum block <a href={`https://etherscan.io/block/${start}`}>{start.toLocaleString("en-US")}</a>.</p>
+  <div class="card">
+    <table class="list">
+      <thead><tr><th>Contract</th><th>Role</th><th>Address</th><th>Source</th></tr></thead>
+      <tbody>{contracts[network].map(c => <tr>
+        <td>{c.name}</td><td class="summary">{c.note}</td>
+        <td><a class="mono" href={"/address/"+c.addr}>{c.addr}</a></td>
+        <td><a href={`https://etherscan.io/address/${c.addr}#code`}>Etherscan</a> · <a href={`https://repo.sourcify.dev/1/${c.addr}`}>Sourcify</a></td>
+      </tr>)}</tbody>
+    </table>
+  </div>
+</StarfishProtocol>

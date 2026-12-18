@@ -1,0 +1,54 @@
+---
+import StarfishProtocol from "../../components/StarfishProtocol.astro";
+import { leaderStats, seatHolders } from "../../lib/starfish-protocol";
+import { utcTime } from "../../lib/starfish-timeline";
+import { amount } from "../../lib/starfish";
+import { shortHex } from "../../lib/format";
+const network = Astro.url.searchParams.get("network") === "alpha" ? "alpha" : "beta";
+Astro.response.headers.set("Cache-Control","no-store");
+const before = Astro.url.searchParams.get("before");
+const page = await leaderStats(network,before,25).catch(()=>null);
+const holderCursor = Astro.url.searchParams.get("afterHolder");
+const holders = await seatHolders(network,holderCursor).catch(()=>null);
+const base = "/starfish/leaders?network="+network;
+if (!page) Astro.response.status = 503;
+---
+<StarfishProtocol network={network} active="leaders" title="Leaders" unavailable={!page}
+  description="The leader has the first turn. Anyone can land a block when the leader window expires or the queue meets the backlog rule.">
+  <h2 id="submitters">Block submitters</h2>
+  <p class="muted">Ranked by landed blocks. Tips count exit records paid to the submitter. Gas averages exclude transactions that landed multiple blocks.</p>
+  {page && (page.rows.length ?
+    <div class="card"><table class="list">
+      <thead><tr><th>Address</th><th>Blocks</th><th>Spends</th><th>Spends / block</th><th>Avg gas</th><th>Tips</th><th>Last landing (UTC)</th></tr></thead>
+      <tbody>{page.rows.map(r => {
+        const tips = Object.entries(r.tips).filter(([,units])=>units && units !== "0");
+        return <tr>
+          <td><a class="mono" title={r.address} href={"/address/"+r.address}>{shortHex(r.address,8,6)}</a></td>
+          <td>{r.blocks.toLocaleString("en-US")}</td><td>{r.spends.toLocaleString("en-US")}</td>
+          <td>{(r.spends/r.blocks).toFixed(2)}</td>
+          <td>{r.gasAverage?.toLocaleString("en-US") ?? "—"}</td>
+          <td>{tips.length ? tips.map(([symbol,units])=><div>{amount(units)} {symbol}</div>) : "—"}</td>
+          <td><a href={`/starfish/block/${r.lastHeight}?network=${network}`}>#{r.lastHeight}</a> · {utcTime(r.lastTime)}</td>
+        </tr>
+      })}</tbody>
+    </table></div> : <p class="muted">No submitters in this range.</p>)}
+  <nav class="protocol-nav" aria-label="Block submitters">
+    {page?.next && <a href={base+"&before="+page.next+"#submitters"}>More submitters</a>}
+    {before && <a href={base+"#submitters"}>Top submitters</a>}
+  </nav>
+  <h2 id="holders">Staked seats</h2>
+  <p class="muted">Balances include scheduled changes for the next epoch. Standing house seats are excluded.</p>
+  {!holders ? <p role="status">Seat balances are unavailable.</p> : !holders.rows.length ?
+    <p class="muted">No staked seats recorded in this range.</p> :
+    <div class="card"><table class="list">
+      <thead><tr><th>Holder</th><th>Seats</th><th>Latest change effective in epoch</th></tr></thead>
+      <tbody>{holders.rows.map(h => <tr>
+        <td><a class="mono" href={"/address/"+h.address}>{h.address}</a></td>
+        <td>{h.seats}</td><td>{h.epoch.toLocaleString("en-US")}</td>
+      </tr>)}</tbody>
+    </table></div>}
+  {(holders?.next || holderCursor) && <nav class="protocol-nav" aria-label="Seat holders">
+    {holders?.next && <a href={base+"&afterHolder="+holders.next+"#holders"}>More holders</a>}
+    {holderCursor && <a href={base+"#holders"}>First holders</a>}
+  </nav>}
+</StarfishProtocol>

@@ -1,3 +1,6 @@
+import { sfTxMatches } from "../../lib/starfish-explorer";
+import { sfSearchLinks, sfUrl } from "../../lib/starfish-explorer-format";
+import { contracts as starfishContracts } from "../../lib/starfish-contracts";
 import type { APIRoute } from "astro";
 import { search, getDuplicateTickers } from "../../lib/queries";
 import { displayAssetName } from "../../lib/format";
@@ -27,12 +30,21 @@ export const GET: APIRoute = async ({ url }) => {
   }
   // Ethereum: a 0x address goes to its address page, a 0x transaction hash to the protocol view of that tx.
   const trimmed = q.trim();
+  const matches = sfSearchLinks(trimmed);
+  if (matches.length) {
+    return new Response(JSON.stringify({ txids: [], assets: [], starfish:matches }), { headers });
+  }
   if (isAddress(trimmed, { strict: false })) {
     const address = getAddress(trimmed);
-    return new Response(JSON.stringify({ txids: [], assets: [], ethAddress: address, contracts: contractMatches(address) }), { headers });
+    const starfish = (["beta","alpha"] as const).flatMap(network =>
+      starfishContracts[network].filter(c => c.addr.toLowerCase()===address.toLowerCase()).map(c => ({
+        href:sfUrl(network,"contracts"),name:"Starfish "+network+" · "+c.name,
+      })));
+    return new Response(JSON.stringify({ txids: [], assets: [], starfish, ethAddress: address, contracts: contractMatches(address) }), { headers });
   }
   if (/^0x[0-9a-fA-F]{64}$/.test(trimmed)) {
-    return new Response(JSON.stringify({ txids: [], assets: [], ethTx: trimmed.toLowerCase() }), { headers });
+    const starfish = await sfTxMatches(trimmed.toLowerCase()).catch(()=>[]);
+    return new Response(JSON.stringify({ txids: [], assets: [], starfish, ethTx: trimmed.toLowerCase() }), { headers });
   }
   const contracts = contractMatches(trimmed);
   const network = import.meta.env.PUBLIC_NETWORK ?? "mainnet";

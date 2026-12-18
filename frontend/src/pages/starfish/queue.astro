@@ -1,0 +1,40 @@
+---
+import StarfishProtocol from "../../components/StarfishProtocol.astro";
+import { queuePage, queueTotals } from "../../lib/starfish-protocol";
+import { utcTime } from "../../lib/starfish-timeline";
+import { shortHex } from "../../lib/format";
+import { durText } from "../../lib/vendor/starfish.js";
+const network = Astro.url.searchParams.get("network") === "alpha" ? "alpha" : "beta";
+Astro.response.headers.set("Cache-Control","no-store");
+const before = Astro.url.searchParams.get("before");
+const page = await queuePage(network,before).catch(()=>null);
+const totals = await queueTotals(network).catch(()=>null);
+const base = "/starfish/queue?network="+network;
+if (!page) Astro.response.status = 503;
+---
+<StarfishProtocol network={network} active="queue" title="Forced queue" unavailable={!page}
+  description="Follow public queue entries from submission to processing, a skip or an escrow refund. Processing alone does not prove a spend succeeded.">
+  {totals && <div class="stats-grid">
+    {Object.entries(totals).map(([label,value]) => <div class="stat"><div>
+      <div class="label">{label}</div><div class="value">{value.toLocaleString("en-US")}</div>
+    </div></div>)}
+  </div>}
+  <h2 id="entries">Queue entries</h2>
+  {page && (page.rows.length ?
+    <div class="card"><table class="list">
+      <thead><tr><th>Entry</th><th>Queued (UTC)</th><th>Submitted by</th><th>Submission</th><th>Status</th><th>Elapsed</th><th>Outcome</th></tr></thead>
+      <tbody>{page.rows.map(r => <tr>
+        <td>#{r.index}</td><td>{utcTime(r.time)}</td>
+        <td><a class="mono" title={r.by} href={"/address/"+r.by}>{shortHex(r.by)}</a></td>
+        <td><a class="mono" title={r.tx} href={`/starfish/tx/${r.tx}?network=${network}`}>{shortHex(r.tx)}</a></td>
+        <td>{r.status}</td>
+        <td>{durText((r.resolvedAt ?? Date.now()/1000)-r.time)}</td>
+        <td>{r.height ? <a href={`/starfish/block/${r.height}?network=${network}`}>Block #{r.height}</a> :
+          r.resolutionTx ? <a href={`/starfish/tx/${r.resolutionTx}?network=${network}`}>Refund</a> : "—"}</td>
+      </tr>)}</tbody>
+    </table></div> : <p class="muted">No entries in this range.</p>)}
+  <nav class="protocol-nav" aria-label="Queue entries">
+    {page?.next && <a href={base+"&before="+page.next+"#entries"}>Older entries</a>}
+    {before && <a href={base+"#entries"}>Latest entries</a>}
+  </nav>
+</StarfishProtocol>

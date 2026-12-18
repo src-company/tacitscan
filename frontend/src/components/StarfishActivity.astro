@@ -1,0 +1,43 @@
+---
+import { sfSymbol, sfUrl, sfUtc, sfValue, type SfKind, type SfNetwork } from "../lib/starfish-explorer-format";
+import { type Activity } from "../lib/starfish-explorer";
+import { shortHex } from "../lib/format";
+import { durText } from "../lib/vendor/starfish.js";
+interface Props {network:SfNetwork; rows:Activity[]; kind:SfKind}
+const {network, rows, kind}=Astro.props;
+const path=(slug:string)=>sfUrl(network,slug);
+const deposits=kind==="deposits";
+const published=kind==="exits" || kind==="tips";
+const baseUnits=kind==="withdrawals" || kind==="exodus";
+---
+<div class="card" style="overflow-x:auto">
+  <table class="list">
+    <thead><tr><th>Time (UTC)</th><th>Asset</th><th>Amount</th>
+      {kind!=="exodus" && <th>{deposits?"Depositor":"Recipient"}</th>}
+      {deposits && <><th>Outcome</th><th>Time to outcome</th></>}
+      {published && <th>Starfish block</th>}
+      <th>Ethereum</th><th>Transaction</th>
+    </tr></thead>
+    <tbody>{rows.map(r=>{
+      const symbol=sfSymbol(r.args.assetId);
+      const address=deposits?r.args.from:r.args.to;
+      return <tr>
+        <td>{sfUtc(r.block_time)}</td>
+        <td><a href={path("assets/"+symbol)}>{symbol}</a></td>
+        <td class="mono">{sfValue(r.args.amount,baseUnits)}</td>
+        {kind!=="exodus" && <td>{address?<a class="mono" href={`/address/${address}`} title={address}>{shortHex(address)}</a>:"—"}</td>}
+        {deposits && <>
+          <td>{r.height?<a href={path("block/"+r.height)}>Landed #{r.height}</a>:
+            r.outcome_tx?<a href={path("tx/"+r.outcome_tx)}>Reclaimed</a>:<span class="muted">Unresolved</span>}</td>
+          <td>{r.outcome_time==null?"—":durText(r.outcome_time-r.block_time)}</td>
+        </>}
+        {published && <td><a href={path("block/"+r.height)}>#{r.height}</a></td>}
+        <td><a href={`https://etherscan.io/block/${r.eth_block}`}>{r.eth_block}</a></td>
+        <td><a class="mono" href={path("tx/"+r.tx_hash)+"#log-"+r.log_index} title={r.tx_hash}>{shortHex(r.tx_hash)}</a></td>
+      </tr>;
+    })}</tbody>
+  </table>
+</div>
+<style>
+  td { white-space:nowrap; font-variant-numeric:tabular-nums; }
+</style>

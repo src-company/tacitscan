@@ -1,0 +1,77 @@
+---
+import Layout from "../../../layouts/Layout.astro";
+import StarfishNav from "../../../components/StarfishNav.astro";
+import { contracts } from "../../../lib/starfish-contracts";
+import { sfBlocks } from "../../../lib/starfish-explorer";
+import { sfFinality, sfHeight, sfUrl, sfUtc, sfSymbols, sfValue } from "../../../lib/starfish-explorer-format";
+const network = Astro.url.searchParams.get("network") === "alpha" ? "alpha" : "beta";
+const path = (slug:string) => sfUrl(network,slug);
+const height=sfHeight(Astro.params.height);
+if (!height) return new Response("Invalid Starfish block height",{status:400});
+const records=await sfBlocks(network,null,height).catch(()=>null);
+const row=records?.[0];
+const b=row?.landing;
+const v=b?.detail.verification;
+const checks = [
+  ["Published values hash",v?.publishedHash],["List commitments",v?.lists],
+  ["State continuity",v?.continuity],["Pool accounting",v?.accounting],["Independent SP1 verification",v?.independent]
+] as const;
+Astro.response.headers.set("Cache-Control","no-store");
+if (!row) Astro.response.status=records?404:503;
+---
+<Layout title={`Starfish block #${height} · tacitscan`}>
+  <h1>Starfish block #{height}</h1>
+  <StarfishNav network={network} active="blocks"/>
+  {!row || !b ? <p role="status">{records?"Block not indexed on this deployment.":"The Starfish index is unavailable."}</p> : <>
+    <div class="card card-pad">
+      <dl class="kv">
+        <dt>Landed (UTC)</dt><dd>{sfUtc(b.time)}</dd>
+        <dt>Ethereum block</dt><dd><a href={`https://etherscan.io/block/${b.block}`}>#{b.block}</a> · {sfFinality(b.block,row.head)}</dd>
+        <dt>Leader</dt><dd class="mono"><a href={`/address/${b.by}`}>{b.by}</a></dd>
+        <dt>Landing transaction</dt><dd class="mono"><a href={path("tx/"+b.tx)}>{b.tx}</a></dd>
+        {b.detail.feeWei != null && <><dt>Landing fee</dt><dd>{sfValue(b.detail.feeWei,true)} ETH</dd></>}
+        <dt>Landing gas</dt><dd>{b.detail.gas?.toLocaleString("en-US") ?? "Unavailable"}</dd>
+      </dl>
+    </div>
+    <h2>Block activity</h2>
+    <div class="farm-summary">
+      {Object.entries({Spends:b.detail.spends,Notes:b.detail.notes,Deposits:b.detail.deposits,Exits:b.detail.exits,"Tip records":b.detail.fees,"Forced in":b.detail.forced,Skipped:b.detail.skipped}).map(([label,n])=>
+        <div><span class="label">{label}</span><span class="value">{n}</span></div>)}
+    </div>
+    <div class="card" style="overflow-x:auto">
+      <table class="list">
+        <thead><tr><th>Asset</th><th>Deposited</th><th>Exited</th><th>Leader tips</th></tr></thead>
+        <tbody>{sfSymbols.map((symbol,i)=>
+          <tr><td><a href={path("assets/"+symbol)}>{symbol}</a></td>
+          {([b.detail.vol.in,b.detail.vol.out,b.detail.vol.fee]).map(values=><td class="mono">{sfValue(values[i])}</td>)}</tr>)}</tbody>
+      </table>
+    </div>
+    <p><a href={path("tx/"+b.tx)}>View decoded events and individual public records →</a></p>
+    <h2>Verification</h2>
+    <div class="card card-pad">
+      <dl class="kv">
+        {checks.map(([label,ok])=><><dt>{label}</dt><dd><span class:list={["badge",{ok:ok===true,warn:ok===false}]}>{ok==null?"Unavailable":ok?"Passed":"Failed"}</span></dd></>)}
+        {v?.verifiers?.map(leg=><><dt>{contracts[network].find(c=>c.addr===leg.address)?.name ?? "Contract verifier"}</dt><dd><a class="mono" href={`/address/${leg.address}`}>{leg.address}</a> · {leg.accepted?"Accepted":"No acceptance recorded"}</dd></>)}
+      </dl>
+      <p class="muted">Contract acceptance is inferred from the verifier configuration at landing. The automatic independent check covers SP1 only.</p>
+      <details><summary>Recheck SP1 and Ziren locally</summary>
+        <p>From the Tacitscan indexer directory, with Node 24, Foundry and Solidity 0.8.39 installed, run</p>
+        <code>node scripts/verify-starfish.mjs {network} {height}</code>
+        <p><a href="https://github.com/nerderlyne/tacitscan/blob/main/docs/starfish-verification.md">Verification instructions</a></p>
+      </details>
+      {!!v?.errors?.length && <ul>{v.errors.map(e=><li>{e}</li>)}</ul>}
+    </div>
+    <h2>Commitments</h2>
+    <div class="card card-pad"><dl class="kv">
+      <dt>State</dt><dd class="mono">{b.state}</dd>
+      <dt>Note root</dt><dd class="mono">{b.noteRoot}</dd>
+      <dt>Public values hash</dt><dd class="mono">{b.words}</dd>
+      <dt>Ethereum block hash</dt><dd class="mono">{row.block_hash}</dd>
+    </dl></div>
+    <nav class="protocol-nav" aria-label="Browse blocks">
+      {height>1 && <a href={path("block/"+(height-1))}>← #{height-1}</a>}
+      <a href={path("blocks")}>All blocks</a>
+      {height<row.latest && <a href={path("block/"+(height+1))}>#{height+1} →</a>}
+    </nav>
+  </>}
+</Layout>

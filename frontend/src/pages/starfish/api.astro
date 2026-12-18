@@ -1,0 +1,29 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import StarfishNav from "../../components/StarfishNav.astro";
+import { routes } from "../../lib/starfish-api";
+const network = Astro.url.searchParams.get("network") === "alpha" ? "alpha" : "beta";
+const base = "/api/starfish/";
+const suffix = "?network=" + network;
+---
+<Layout title="Starfish API · tacitscan" description="Query indexed Starfish history.">
+  <h1>Starfish API</h1>
+  <StarfishNav active="api" network={network}/>
+  <p>Read public Ethereum data for the {network} deployment. Each response includes the index checkpoint and its freshness.</p>
+  <div class="card">
+    <h2>Explore the data</h2>
+    <p>Choose a resource to open its JSON response.</p>
+    <table class="list">
+      <thead><tr><th>GET</th></tr></thead>
+      <tbody>{routes.filter(route => route !== "tx").map(route => <tr>
+        <td><a class="mono" href={base + route + suffix}>{base + route}</a></td>
+      </tr>)}</tbody>
+    </table>
+  </div>
+  <h2>Filters and pagination</h2>
+  <p>Append a height to <a href={base+"blocks/1"+suffix}>blocks/1</a>, a symbol to <a href={base+"assets/ETH"+suffix}>assets/ETH</a>, or an Ethereum transaction hash to <code>tx/</code>.</p>
+  <p>For paginated lists, pass <code>limit=1</code> through <code>limit=100</code> and use <code>nextCursor</code> as the next request’s <code>cursor</code>. Stop when nextCursor is null.</p>
+  <p><a href={base+"analytics"+suffix+"&range=7d"}>Seven-day analytics (JSON)</a></p>
+  <p>Analytics accepts 24h, 7d, 30d, 90d and all. Token quantities use integer strings. Pool units represent 10⁻⁸ tokens. Refer to each resource’s units before aggregating raw event values.</p>
+</Layout>
+<style>.card{overflow-x:auto}p{max-width:78ch;line-height:1.6}code{overflow-wrap:anywhere}</style>
