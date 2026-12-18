@@ -1,4 +1,5 @@
 ---
+import StarfishCoverage from "./StarfishCoverage.astro";
 import Layout from "../layouts/Layout.astro";
 import StarfishNav from "./StarfishNav.astro";
 import StarfishChart from "./StarfishChart.astro";
@@ -10,7 +11,8 @@ interface Props { symbol?: SymbolName }
 const {symbol} = Astro.props;
 const network = Astro.url.searchParams.get("network")==="alpha"?"alpha":"beta";
 const range = period(Astro.url.searchParams.get("range") ?? "24h");
-const data = await analytics(network,range).catch(()=>null);
+let failed = false;
+const data = await analytics(network,range).catch(()=>{ failed = true; return null; });
 if (!data) Astro.response.status=503;
 Astro.response.headers.set("Cache-Control",data?"public, max-age=30":"no-store");
 const url = (asset?:SymbolName,r:string=range)=>"/starfish/"+(asset?"assets/"+asset:"analytics")+"?network="+network+"&range="+r;
@@ -44,7 +46,7 @@ const title = symbol?"Starfish · "+symbol:"Starfish analytics";
   </div>
   {data && summary ? <>
     <p class="muted">{stamp(data.from)} – {stamp(data.to)} UTC · Ethereum block {num(data.tip)} · <a href={`/api/starfish/analytics?network=${network}&range=${range}`}>View JSON</a></p>
-    {!data.caughtUp && <p role="status">Partial history · {data.height} of {data.targetHeight} blocks indexed. Figures end at the last indexed sample.</p>}
+    {!data.caughtUp && <StarfishCoverage network={network} head={{tip:data.targetTip,through:data.tip,read:data.height,height:data.targetHeight,updated:data.updated}} />}
     {data.caughtUp && Date.now()/1000-data.to>120 && <p role="status">The last indexed sample is more than two minutes old.</p>}
     {asset && symbol ? <>
       <div class="stats card">
@@ -131,7 +133,7 @@ const title = symbol?"Starfish · "+symbol:"Starfish analytics";
     <p class="muted">Wait measures the time from a public deposit to its inclusion, matched by deposit key. Cross-deployment totals count only explicit migrations to {peer}. No private transfers are linked.</p>
     <p class="muted">{range==="24h"?"Hourly":"Daily"} buckets use UTC. The first and last can be partial. Balances use the last observation in each bucket. Gaps indicate missing observations. Move across a chart or use the arrow keys to inspect values.</p>
     <p class="muted">{summary.quoteSource?"Latest USD source · "+summary.quoteSource+". ":""}USD estimates require a quote from the same snapshot. Total TVL requires a price for every asset with a positive balance.</p>
-  </> : <p role="status">Analytics are unavailable until the Starfish index catches up. <a href={url(symbol,range)}>Retry</a></p>}
+  </> : <><StarfishCoverage network={network}/><p role="status">{failed ? "Analytics temporarily unavailable." : "No analytics sample available yet."} <a href={url(symbol,range)}>Retry</a></p></>}
 </Layout>
 <style>
   .tools, nav { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }

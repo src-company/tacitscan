@@ -1,11 +1,38 @@
 ---
 import { protocolHead } from "../lib/starfish-protocol";
+import { deployments } from "../lib/starfish";
 import { sfUtc, type SfNetwork } from "../lib/starfish-explorer-format";
-interface Props { network: SfNetwork; head?: Awaited<ReturnType<typeof protocolHead>> }
-const head = Astro.props.head === undefined ? await protocolHead(Astro.props.network).catch(() => null) : Astro.props.head;
+type Head = Pick<NonNullable<Awaited<ReturnType<typeof protocolHead>>>, "tip" | "through" | "height" | "read" | "updated">;
+interface Props { network: SfNetwork; head?: Head | null; compact?: boolean }
+const { network, compact } = Astro.props;
+let unavailable = false;
+const head = Astro.props.head === undefined ? await protocolHead(network).catch(() => { unavailable = true; return null; }) : Astro.props.head;
+const start = Number(deployments[network].start);
+const total = head ? Math.max(1, head.tip - start + 1) : 1;
+const scanned = head ? Math.max(0, Math.min(total, head.through - start + 1)) : 0;
+const partial = head && (head.through < head.tip || head.read < head.height);
+const updated = head ? new Date(head.updated).getTime() : 0;
+const stale = Date.now() - updated > 120000;
+const fmt = (n:number) => n.toLocaleString("en-US");
 ---
-{head ? <p class="muted">
-  Indexed through Ethereum block {head.through.toLocaleString("en-US")} · {head.read.toLocaleString("en-US")} Starfish blocks
-  {head.through < head.tip && <> · Catching up to {head.tip.toLocaleString("en-US")}</>}
-  {Date.now() - new Date(head.updated).getTime() > 120000 && <> · Last updated {sfUtc(new Date(head.updated).getTime()/1000)} UTC</>}
-</p> : <p role="status">Waiting for the Starfish index.</p>}
+{!head ? <p role="status">{unavailable || Astro.response.status === 503 ? "Index status temporarily unavailable." : "Waiting for the first Starfish checkpoint."}</p> : partial ?
+  <aside class="card coverage" role="status">
+    <div><strong>{stale ? "Index update delayed" : "Indexing history"}</strong>
+      <span>{fmt(head.read)} of {fmt(head.height)} Starfish blocks</span></div>
+    <progress value={scanned} max={total} aria-label="Ethereum blocks scanned since deployment"></progress>
+    <div><span>Ethereum scan · {Math.floor(scanned * 100 / total)}% · {fmt(Math.max(0,head.tip-head.through))} blocks remaining</span>
+      <span>Updated {sfUtc(updated/1000)} UTC</span></div>
+    <slot />
+  </aside> :
+  stale ? <aside class="card coverage" role="status">
+    <strong>Index update delayed</strong> · Showing the last saved data from {sfUtc(updated/1000)} UTC.
+  </aside> : !compact && <p class="muted">
+    Indexed through Ethereum block {fmt(head.through)} · {fmt(head.read)} Starfish blocks
+
+  </p>}
+<style>
+  .coverage {padding:14px 16px;margin:14px 0;font-size:13px;color:var(--text-secondary);font-variant-numeric:tabular-nums}
+  .coverage div {display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px}
+  strong {color:var(--text)}
+  progress {display:block;width:100%;height:8px;margin:10px 0;accent-color:var(--accent)}
+</style>

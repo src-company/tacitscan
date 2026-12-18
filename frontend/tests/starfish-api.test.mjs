@@ -96,6 +96,15 @@ test(
       return page;
     };
     const blocks = await read("blocks?limit=1");
+    const overview = await fetch(new URL("/starfish?network=beta", base));
+    assert.equal(overview.status, 200);
+    const html = await overview.text();
+    assert.match(html, /Block statistics/);
+    if (!blocks.index.caughtUp) {
+      assert.match(html, /Historical figures cover blocks/);
+      assert.match(html, /Ethereum blocks scanned since deployment/);
+      assert.doesNotMatch(html, /Last landed by/);
+    }
     const [latest] = blocks.data;
     assert.equal(blocks.nextCursor, String(latest.height));
     const second = await read("blocks?limit=1&cursor=" + blocks.nextCursor);

@@ -1,3 +1,4 @@
+import { overviewReader } from "./starfish-recovery";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { deployments } from "./starfish";
@@ -59,10 +60,10 @@ interface Summary extends Counts {
 }
 
 // One statement gives pagination, totals and contract state the same MVCC snapshot.
-export async function starfish(network: keyof typeof deployments, before: number) {
+async function readOverview(network: keyof typeof deployments, before: number) {
   const address = deployments[network].address;
   const cursor = Number.isSafeInteger(before) && before > 1 && before <= 2147483647 ? before : null;
-  const [row] = await db.execute<{
+  type Row = {
     snapshot: Snapshot;
     read: number;
     latest: string | null;
@@ -70,7 +71,9 @@ export async function starfish(network: keyof typeof deployments, before: number
     rows: Landing[];
     updated: string;
     scanned: number;
-  }>(sql`
+  };
+  let historyUnavailable = false;
+  const [row] = await db.execute<Row>(sql`
     SELECT c.snapshot, c.height AS read, c.scanned_through AS scanned, c.updated_at AS updated,
            last_block.landing->>'by' AS latest, last_block.cumulative AS summary,
            COALESCE((
@@ -86,7 +89,15 @@ export async function starfish(network: keyof typeof deployments, before: number
     LEFT JOIN starfish_blocks last_block
       ON last_block.deployment = c.deployment AND last_block.height = c.height
     WHERE c.deployment = ${address}
-  `);
+  `).catch(() => {
+    // A history query failure must not hide a readable contract snapshot.
+    historyUnavailable = true;
+    return db.execute<Row>(sql`
+      SELECT snapshot, height AS read, scanned_through AS scanned, updated_at AS updated,
+             NULL AS latest, NULL AS summary, '[]'::jsonb AS rows
+      FROM starfish_cursors WHERE deployment = ${address}
+    `);
+  });
   if (!row) return null;
   const snapshot = row.snapshot;
   const yields = yieldTiles(snapshot.pools);
@@ -99,9 +110,16 @@ export async function starfish(network: keyof typeof deployments, before: number
   const ready = row.read === snapshot.height && row.scanned === snapshot.tip;
   return {
     ...snapshot,
+    historyUnavailable,
     pools,
     updated: new Date(row.updated),
-    latest: row.latest,
-    history: { read: row.read, rows: row.rows, summary: ready ? row.summary : null, ready },
+    latest: ready ? row.latest : null,
+    history: { read: row.read, rows: row.rows, through: row.scanned, summary: row.summary, ready },
   };
+}
+
+const loadOverview = overviewReader<NonNullable<Awaited<ReturnType<typeof readOverview>>>>();
+
+export function starfish(network: keyof typeof deployments, before: number) {
+  return loadOverview(network, !before, () => readOverview(network, before));
 }

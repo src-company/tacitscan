@@ -1,4 +1,5 @@
 ---
+import StarfishCoverage from "../components/StarfishCoverage.astro";
 import StarfishNav from "../components/StarfishNav.astro";
 import Layout from "../layouts/Layout.astro";
 import { shortHex } from "../lib/format";
@@ -9,9 +10,13 @@ import { durText, fmtAmt, fmtCount, fmtMean } from "../lib/vendor/starfish.js";
 const params = Astro.url.searchParams;
 const network = params.get("network") === "alpha" ? "alpha" : "beta";
 const { address } = deployments[network];
-const data = await starfish(network, Number(params.get("before"))).catch(() => null);
+const { data, failed } = await starfish(network, Number(params.get("before")));
 Astro.response.headers.set("Cache-Control", "no-store");
-if (!data) Astro.response.status = 503;
+if (!data) {
+  Astro.response.status = 503;
+  Astro.response.headers.set("Retry-After", "15");
+}
+const delayed = failed || (data && Date.now() - data.updated.getTime() > 120000);
 const history = data?.history;
 const s = history?.summary;
 const rows = history?.rows ?? [];
@@ -28,20 +33,27 @@ const utc = (t: number) => new Date(t * 1000).toISOString().slice(0,19).replace(
 <Layout title="Starfish · tacitscan" description="Explore Starfish blocks, public asset pools and protocol activity on Ethereum.">
   <h1>Starfish</h1>
   <StarfishNav network={network} active="overview" />
-  <section id="tracker" data-loading={!!history && !history.ready}>
+  <p id="refresh-error" role="status" hidden>Refresh failed. Keeping the last displayed data and retrying automatically.</p>
+  <section id="tracker" data-fallback={failed} data-loading={!!history && !history.ready}>
     <p class="muted">Ethereum mainnet · <a class="mono" href={`/address/${address}`}>{address}</a>
-      {data && <> · At block {fmtCount(data.tip)}{data.finalized != null && <> · Finalized through {fmtCount(data.finalized)}</>} · Indexed {utc(data.updated.getTime()/1000)} UTC</>}
+      {data && <> · At block {fmtCount(data.tip)}{data.finalized != null && <> · Finalized through {fmtCount(data.finalized)}</>} · Snapshot {utc(data.updated.getTime()/1000)} UTC</>}
     </p>
-    {!data ? <p role="alert">Waiting for the Starfish index. Retrying automatically.</p> : (
+    {!data ? <div class="card notice" role="status">
+      <strong>{failed ? "Starfish data temporarily unavailable" : "Waiting for the first Starfish checkpoint"}</strong>
+      <p>Retrying automatically. <a href={Astro.url.pathname + Astro.url.search}>Retry now</a> · <a href={`/starfish/contracts?network=${network}`}>View contracts</a></p>
+    </div> : (
       <>
+        {failed && <p class="card notice" role="status">Index unavailable. Showing a cached snapshot from {utc(data.updated.getTime()/1000)} UTC. Retrying automatically.</p>}
+        {!failed && <StarfishCoverage network={network} compact head={{tip:data.tip, through:data.history.through, height:data.height, read:data.history.read, updated:data.updated.toISOString()}}>
+          <div style="margin-top:8px">Pool balances and protocol status use the latest saved snapshot. {data.history.read ? "Historical figures cover blocks #1–#" + data.history.read + "." : "Historical figures will appear after the first landing is indexed."}</div>
+        </StarfishCoverage>}
+        {!failed && data.historyUnavailable && <p class="card notice" role="status">Block history and totals are temporarily unavailable. Pool balances and protocol status are still available. Retrying automatically.</p>}
         <div class="card metrics hero">
-          <div>Latest block<b>#{data.height}</b></div>
-          <div>Since last landing<b title={utc(data.last) + " UTC"}>{data.height ? durText(Date.now()/1000 - data.last) : "—"}</b></div>
-          <div>Notes in the pool<b>{s ? fmtCount(s.notes) : "—"}</b></div>
+          <div>{delayed ? "Last known block" : "Latest block"}<b>#{data.height}</b></div>
+          <div>Since last landing<b title={utc(data.last) + " UTC"}>{data.height ? delayed ? utc(data.last) : durText(Date.now()/1000 - data.last) : "—"}</b></div>
+          <div>{data.history.ready ? "Notes in the pool" : "Notes indexed"}<b>{s ? fmtCount(s.notes) : "—"}</b></div>
           <div>Median interval{s?.gapWindow ? " · last " + s.gapWindow + (s.gapWindow === 1 ? " gap" : " gaps") : ""}<b>{durText(s?.gapMedian)}</b></div>
         </div>
-        {Date.now() - data.updated.getTime() > 120000 && <p role="status">The indexer is behind. Showing the last saved snapshot.</p>}
-        {!data.history.ready && <p role="status">Indexed {data.history.read} of {data.height} Starfish blocks. Totals appear when the indexer catches up.</p>}
         <div class="section-title"><h2>Assets</h2><a href={`/starfish/analytics?network=${network}`}>Historical analytics →</a></div>
         <div class="card scroll">
           <table class="list">
@@ -61,7 +73,7 @@ const utc = (t: number) => new Date(t * 1000).toISOString().slice(0,19).replace(
         </div>
         <p class="muted">Hover over amounts for full precision. Waiting deposits have yet to land.</p>
         {s && <>
-          <h2>Block statistics</h2>
+          <h2>Block statistics{!data.history.ready && <> · through #{data.history.read}</>}</h2>
           <div class="card metrics">{metrics.map(([label,value]) => <div>{label}<b>{value}</b></div>)}</div>
           <p class="muted">{s.skipped != null && <>Skipped {fmtCount(s.skipped)} queue entries. </>}<a href={`/starfish/verifiers?network=${network}`}>Verifier coverage</a> distinguishes contract acceptance from independent checks. Gas covers landing transactions only ({s.gasBlocks} of {s.blocks} blocks). Each published nullifier counts as one spend.</p>
         </>}
@@ -74,7 +86,8 @@ const utc = (t: number) => new Date(t * 1000).toISOString().slice(0,19).replace(
         <p class="muted">The leader has {durText(data.window)} to land a block, then anyone can.
           {data.latest && <> Last landed by <a href={`/address/${data.latest}`}>{shortHex(data.latest)}</a>.</>}
         </p>
-        <div class="section-title"><h2 id="blocks">Landed blocks</h2><a href={`/starfish/blocks?network=${network}`}>All blocks →</a></div>
+        {!data.historyUnavailable && <div class="section-title"><h2 id="blocks">{data.history.ready ? "Landed blocks" : "Indexed blocks"}</h2><a href={`/starfish/blocks?network=${network}`}>All blocks →</a></div>}
+        {!data.historyUnavailable && !!data.height && !data.history.read && <p>Waiting for the first indexed landing.</p>}
         {!data.height && <p>No blocks have landed yet.</p>}
         {!!rows.length && <div class="card scroll">
           <table class="list">
@@ -110,21 +123,29 @@ const utc = (t: number) => new Date(t * 1000).toISOString().slice(0,19).replace(
   </section>
 </Layout>
 <script>
-  const interval = () => document.querySelector('#tracker[data-loading="true"]') ? 2000 : 13000;
+  let failures = 0;
+  const interval = () => failures ? Math.min(60000, 15000 * 2 ** (failures - 1)) : document.querySelector('#tracker[data-loading="true"]') ? 10000 : 13000;
   async function refresh() {
     const current = document.querySelector<HTMLElement>("#tracker");
     if (!current) return;
     try {
       if (document.hidden || current.querySelector("details[open], :focus") || window.getSelection()?.toString()) return;
       const response = await fetch(location.href, { signal: AbortSignal.timeout(15000) });
-      if (!response.ok) return;
+      if (!response.ok) throw new Error("Refresh unavailable");
       const next = new DOMParser().parseFromString(await response.text(), "text/html").querySelector("#tracker");
-      if (next && !current.querySelector("details[open], :focus") && !window.getSelection()?.toString()) {
+      if (!next || next.matches('[data-fallback="true"]')) throw new Error("No fresh snapshot");
+      failures = 0;
+      document.getElementById("refresh-error")!.hidden = true;
+      if (!current.querySelector("details[open], :focus") && !window.getSelection()?.toString()) {
         const scroll = Array.from(current.querySelectorAll(".scroll"), el => el.scrollLeft);
         current.replaceWith(next);
         next.querySelectorAll(".scroll").forEach((el,i) => el.scrollLeft = scroll[i] ?? 0);
       }
-    } catch { /* Keep the previous snapshot during transient network failures. */ }
+    } catch {
+      failures++;
+      if (!current.matches('[data-fallback="true"]') && current.querySelector(".hero"))
+        document.getElementById("refresh-error")!.hidden = false;
+    }
     finally {
       setTimeout(refresh, interval());
     }
@@ -134,6 +155,7 @@ const utc = (t: number) => new Date(t * 1000).toISOString().slice(0,19).replace(
 <style>
   .section-title {display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:13px;}
   .card { padding: 0; overflow: hidden; }
+  .card.notice, #refresh-error {padding:16px;font-size:14px;overflow-wrap:anywhere}
   .scroll { overflow-x: auto; }
   .mono, code { overflow-wrap: anywhere; }
   .metrics { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 1px; background: var(--border); }
