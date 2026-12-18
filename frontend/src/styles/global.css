@@ -1016,73 +1016,6 @@ table.list .opcode-icon {
   content: "✗";
 }
 
-/* Site-wide airdrop banner. Sits above the header. Dismissible — see
-   the inline script in Layout.astro for the localStorage gate. */
-.airdrop-banner {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 10px 14px;
-  background: linear-gradient(90deg, #fef3c7, #fde68a, #fef3c7);
-  border-bottom: 1px solid #f59e0b;
-  color: #78350f;
-  font-size: 14px;
-  position: relative;
-}
-.airdrop-banner[hidden] {
-  display: none;
-}
-.airdrop-banner-link {
-  color: inherit;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  text-decoration: none;
-  font-weight: 500;
-}
-.airdrop-banner-link:hover {
-  text-decoration: underline;
-}
-.airdrop-banner-emoji {
-  font-size: 18px;
-  line-height: 1;
-}
-.airdrop-banner-text strong {
-  font-weight: 700;
-  margin-right: 4px;
-}
-.airdrop-banner-sub {
-  color: #92400e;
-}
-.airdrop-banner-dismiss {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  background: transparent;
-  border: none;
-  color: #78350f;
-  font-size: 20px;
-  line-height: 1;
-  padding: 4px 8px;
-  cursor: pointer;
-  border-radius: 6px;
-}
-.airdrop-banner-dismiss:hover {
-  background: rgba(120, 53, 15, 0.08);
-}
-@media (max-width: 480px) {
-  .airdrop-banner {
-    font-size: 13px;
-    padding: 8px 36px 8px 12px;
-  }
-  .airdrop-banner-sub {
-    display: block;
-    font-size: 12px;
-  }
-}
-
 .btn {
   display: inline-block;
   background: var(--bg);
@@ -1344,11 +1277,11 @@ select, .filter-bar input, main input[type="text"]:not(#searchInput), main input
   font: inherit; font-size: 13px; color: var(--text); background: var(--field);
   border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 7px 10px;
 }
-main button:not(.airdrop-banner-dismiss), .btn {
+main button, .btn {
   font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; border-radius: var(--radius); padding: 7px 14px;
   background: var(--text); color: var(--bg); border: 1px solid var(--text);
 }
-main button:not(.airdrop-banner-dismiss):hover, .btn:hover { opacity: 0.88; color: var(--bg); }
+main button:hover, .btn:hover { opacity: 0.88; color: var(--bg); }
 main table:not(.list) { width: 100%; border-collapse: collapse; font-size: 13px; }
 main table:not(.list) th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--text-muted); font-weight: 600; }
 main table:not(.list) th, main table:not(.list) td { padding: 8px 12px; border-bottom: 1px solid var(--border); }
@@ -1393,11 +1326,6 @@ main table:not(.list) th, main table:not(.list) td { padding: 8px 12px; border-b
 .conf-orphaned { background: var(--bg-muted); color: var(--text-muted); border-color: transparent; }
 .conf-mempool::before, .conf-low::before { color: var(--accent); }
 .conf-mempool, .conf-badge { white-space: nowrap; }
-.airdrop-banner { background: var(--orange-bg); color: var(--text); border-bottom: 1px solid var(--border); font-size: 13px; padding: 7px 14px; }
-.airdrop-banner-sub { color: var(--accent-strong); }
-.airdrop-banner-emoji { font-size: 15px; }
-.airdrop-banner-dismiss { color: var(--text-muted); }
-.airdrop-banner-dismiss:hover { background: rgba(127, 127, 127, 0.15); }
 
 /* asset page counters (this class had no rule before) */
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }

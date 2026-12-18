@@ -59,38 +59,6 @@ const ldArray = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
     }
   </head>
   <body>
-    <div id="airdrop-banner" class="airdrop-banner" hidden>
-      <a href="/airdrop" class="airdrop-banner-link">
-        <span class="airdrop-banner-emoji" aria-hidden="true">🎁</span>
-        <span class="airdrop-banner-text">
-          <strong>TAC distributions.</strong>
-          <span class="airdrop-banner-sub">View allocations →</span>
-        </span>
-      </a>
-      <button
-        type="button"
-        id="airdrop-banner-dismiss"
-        class="airdrop-banner-dismiss"
-        aria-label="Dismiss airdrop banner"
-      >×</button>
-    </div>
-    <script is:inline>
-      (function () {
-        var KEY = "tacitscan.airdropBannerDismissed.v1";
-        var banner = document.getElementById("airdrop-banner");
-        var dismiss = document.getElementById("airdrop-banner-dismiss");
-        if (!banner || !dismiss) return;
-        try {
-          if (localStorage.getItem(KEY) === "1") return;
-        } catch (e) { /* private mode: show anyway */ }
-        banner.hidden = false;
-        dismiss.addEventListener("click", function (e) {
-          e.preventDefault();
-          banner.hidden = true;
-          try { localStorage.setItem(KEY, "1"); } catch (e) { /* no-op */ }
-        });
-      })();
-    </script>
     <header class="site">
       <div class="row">
         <a href="/" class="brand">
