@@ -1,0 +1,202 @@
+{
+  "source": "https://tacit.finance/taxis/",
+  "updated": "2026-12-20",
+  "stories": [
+    {
+      "id": "eth-75",
+      "anchor": "tk-result",
+      "title": "The 75 ETH lock",
+      "route": "Ethereum to Bitcoin",
+      "summary": "On 19 December we locked 7,000 sats on Bitcoin to one statement: the Starfish pool holds at least 75 ETH in a finalized Ethereum state. On 20 December the pool crossed the line. A proof of that balance, built from Ethereum's own light-client data, opened the lock and the coins were spent on Bitcoin. Nobody signed for it: no oracle, signer set or bridge.",
+      "headline": "57 minutes from the start of the proof to the block holding the spend.",
+      "steps": [
+        {
+          "label": "Lock written",
+          "note": "31 GB lock file, written on 19 December",
+          "src": "log"
+        },
+        {
+          "label": "Bitcoin output funded",
+          "note": "7,000 sats to the lock",
+          "src": "chain",
+          "tx": "4ccff1752f3689260ff479dc5dc0b31dfd8cd2952892a3b746f615dfdd329682",
+          "block": 980811,
+          "at": "2026-12-19T15:06:45Z"
+        },
+        {
+          "label": "Ethereum condition met",
+          "note": "the pool held 76.2438 ETH in a finalized state, over the threshold of 75",
+          "src": "chain",
+          "ethBlock": 26671834,
+          "ethAddress": "0x000000000000001a8f86d612db457d7c0252a282",
+          "at": "2026-12-20T13:17:11Z"
+        },
+        {
+          "label": "Proof made",
+          "note": "on a rented box; the Groth16 step itself 15.1 s",
+          "src": "log"
+        },
+        {
+          "label": "Lock opened",
+          "note": "about 21 min after the proof; the key's public point equals the lock's",
+          "src": "log"
+        },
+        {
+          "label": "Spent on Bitcoin",
+          "note": "6,850 sats back to the funder; one 64-byte signature on the key path",
+          "src": "chain",
+          "tx": "e20db2a3e5c119a6a4bc6b12ad8be7017eb9bde36fbecc64e5be99ccee55b513",
+          "block": 980938,
+          "at": "2026-12-20T14:27:38Z"
+        }
+      ]
+    },
+    {
+      "id": "eth-canary",
+      "anchor": "demo-eth-canary",
+      "title": "Ethereum balance lock",
+      "route": "Ethereum to Bitcoin",
+      "summary": "A fresh Ethereum address held 0 ETH. We locked 700 sats on Bitcoin to the statement \"this address holds at least 0.001 ETH\". Once 0.003453 ETH arrived and was final, a proof opened the lock and the sats were spent.",
+      "headline": "35 minutes from the start of the proof to the block holding the spend.",
+      "steps": [
+        {
+          "label": "Lock written",
+          "note": "31 GB lock file: 8 min to encode the statement, 24 min to encrypt and write",
+          "src": "log"
+        },
+        {
+          "label": "Bitcoin output funded",
+          "note": "700 sats to the lock",
+          "src": "chain",
+          "tx": "b1e7e497a20180d269fe8312b7c4a399aa6212415d0cdd2e2f41a5f0b50af44f",
+          "block": 980808,
+          "at": "2026-12-19T14:41:22Z"
+        },
+        {
+          "label": "Ethereum condition met",
+          "note": "the address held 0.001773 ETH from block 26,664,910, already over the threshold of 0.001, and 0.003453 ETH from block 26,664,925",
+          "src": "chain",
+          "ethBlock": 26664910,
+          "ethAddress": "0x57b2632A0B312F584A4a00D7d404eF375afCe8b2",
+          "at": "2026-12-19T14:08:47Z"
+        },
+        {
+          "label": "Proof made",
+          "note": "11.5 min on a dedicated box; the Groth16 step itself 14.6 s",
+          "src": "log"
+        },
+        {
+          "label": "Lock opened",
+          "note": "about 21 min after the proof; the key's public point equals the lock's",
+          "src": "log"
+        },
+        {
+          "label": "Spent on Bitcoin",
+          "note": "550 sats back to the funder; one 64-byte signature on the key path",
+          "src": "chain",
+          "tx": "b23b3f6ce0b87d5ab373c2ec05a320c75f9cd748cc72393b17126ac6b13a4cea",
+          "block": 980811,
+          "at": "2026-12-19T15:06:45Z"
+        }
+      ]
+    },
+    {
+      "id": "vending",
+      "anchor": "demo-vending",
+      "title": "Vending lock",
+      "route": "Bitcoin to Bitcoin",
+      "summary": "A lock on Bitcoin that opens when a payment of at least 600 sats reaches a named script, buried under 2 confirmations. The payment names the lock it buys and the key that may claim it. We paid ourselves, then opened and spent the lock.",
+      "headline": "37 minutes from the payment's second confirmation (block 980,824) to the block holding the spend.",
+      "steps": [
+        {
+          "label": "Lock written",
+          "note": "31 GB lock file on a 128-core box",
+          "src": "log"
+        },
+        {
+          "label": "Bitcoin output funded",
+          "note": "1,000 sats to the lock",
+          "src": "chain",
+          "tx": "915b3c597866513af42a954f9e91f8d2c939b5928c0e33a66d980521482c3664",
+          "block": 980821,
+          "at": "2026-12-19T17:19:18Z"
+        },
+        {
+          "label": "Payment made",
+          "note": "600 sats to the pay script, plus an OP_RETURN naming the claimant and the lock; second confirmation in block 980,824",
+          "src": "chain",
+          "tx": "d421981ea953297c79c5fe11b4a960c492bea21e236567dadf21f1977abd6899",
+          "block": 980823,
+          "at": "2026-12-19T17:44:58Z"
+        },
+        {
+          "label": "Proof made",
+          "note": "3 min 21 s on 128 cores; 1,476,305 cycles",
+          "src": "log"
+        },
+        {
+          "label": "Lock opened",
+          "note": "about 21 min after the proof; the key's public point equals the lock's",
+          "src": "log"
+        },
+        {
+          "label": "Spent on Bitcoin",
+          "note": "850 sats out of 1,000; one 64-byte signature on the key path",
+          "src": "chain",
+          "tx": "97a8239f9f32a3faae970305ed8a793e814d14e16d3ea9829c5490bfc6a1d175",
+          "block": 980826,
+          "at": "2026-12-19T18:28:56Z"
+        }
+      ]
+    },
+    {
+      "id": "tripwire",
+      "anchor": "demo-tripwire",
+      "title": "Tripwire lock",
+      "route": "Bitcoin to Bitcoin",
+      "summary": "A lock on Bitcoin that opens only after one named Bitcoin coin is spent, with 2 confirmations. The coin's owner takes no part and need not know the lock exists. Script cannot express this. In this run the coin is ours, so we spend it ourselves.",
+      "headline": "31 minutes from the trigger's second confirmation (block 980,836) to the block holding the spend.",
+      "steps": [
+        {
+          "label": "Lock written",
+          "note": "31 GB lock file; statement of 167 bytes: 8 min to encode the statement, 24 min to encrypt and write",
+          "src": "log"
+        },
+        {
+          "label": "Bitcoin output funded",
+          "note": "1,000 sats to the lock",
+          "src": "chain",
+          "tx": "ec94eb663d7658deae341d67c03d2570a109a1d925f32fe6afb9ea6120ab97ef",
+          "block": 980834,
+          "at": "2026-12-19T19:53:58Z"
+        },
+        {
+          "label": "Trigger coin spent",
+          "note": "our own coin, 738 sats; second confirmation in block 980,836",
+          "src": "chain",
+          "tx": "892cfaba1d5634c27e151218ded11389bee71dc3d532e733f0bdf09b83228da4",
+          "block": 980835,
+          "at": "2026-12-19T20:00:11Z"
+        },
+        {
+          "label": "Proof made",
+          "note": "3 min 22 s on 128 cores; 1,469,357 cycles; the Groth16 step itself 12.3 s",
+          "src": "log"
+        },
+        {
+          "label": "Lock opened",
+          "note": "about 21 min after the proof; the key's public point equals the lock's",
+          "src": "log"
+        },
+        {
+          "label": "Spent on Bitcoin",
+          "note": "850 sats out of 1,000; one 64-byte signature on the key path",
+          "src": "chain",
+          "tx": "90a3666cd5084c87d5bb7f023b2892cee02cc762d92909b633828e7a1ba7c6e7",
+          "block": 980841,
+          "at": "2026-12-19T20:32:44Z"
+        }
+      ]
+    }
+  ]
+}
