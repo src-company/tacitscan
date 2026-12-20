@@ -1,14 +1,14 @@
 {
   "source": "https://tacit.finance/taxis/",
-  "updated": "2026-12-20",
+  "updated": "2026-12-21",
   "stories": [
     {
       "id": "eth-75",
       "anchor": "demo-eth-75",
       "title": "The 75 ETH lock",
       "route": "Ethereum to Bitcoin",
-      "plain": "Bitcoin that opened itself when the Starfish pool reached 75 ETH.",
-      "summary": "On 19 December we locked 7,000 sats on Bitcoin to one statement: the Starfish pool holds at least 75 ETH in a finalized Ethereum state. On 20 December the pool crossed the line. A proof of that balance, built from Ethereum's own light-client data, opened the lock and the coins were spent on Bitcoin. No oracle, signer set or bridge took part.",
+      "plain": "Bitcoin that opened when the Starfish pool reached 75 ETH.",
+      "summary": "On 19 December we locked 7,000 sats on Bitcoin to one statement: the Starfish pool holds at least 75 ETH in a finalized Ethereum state. On 20 December the pool crossed the line. A proof of that balance, built from Ethereum's own light-client data, opened the lock, and the coins were spent on Bitcoin.",
       "headline": "Balance read at Ethereum block 26,671,834; coins spent in Bitcoin block 980,938.",
       "steps": [
         {
@@ -55,10 +55,10 @@
     {
       "id": "eth-canary",
       "anchor": "demo-eth-canary",
-      "title": "Ethereum balance lock",
+      "title": "First run: Ethereum balance",
       "route": "Ethereum to Bitcoin",
-      "plain": "Bitcoin that opened when an Ethereum address received ETH.",
-      "summary": "A fresh Ethereum address held 0 ETH. We locked 700 sats on Bitcoin to the statement \"this address holds at least 0.001 ETH\". Once 0.003453 ETH arrived and was final, a proof opened the lock and the sats were spent.",
+      "plain": "Bitcoin that opened when a fresh Ethereum address received ETH.",
+      "summary": "On a fresh Ethereum address that held 0 ETH, the statement \"this address holds at least 0.001 ETH\" was fixed. Then 0.003453 ETH arrived, and a proof of that balance opened a 700-sat lock on Bitcoin.",
       "headline": "35 minutes from the start of the proof to the block holding the spend.",
       "steps": [
         {
@@ -67,20 +67,20 @@
           "src": "log"
         },
         {
+          "label": "Ethereum condition met",
+          "note": "the address held 0 ETH when the statement was fixed; it held 0.001773 ETH from block 26,664,910, already over the threshold of 0.001, and 0.003453 ETH from block 26,664,925",
+          "src": "chain",
+          "ethBlock": 26664910,
+          "ethAddress": "0x57b2632A0B312F584A4a00D7d404eF375afCe8b2",
+          "at": "2026-12-19T14:08:47Z"
+        },
+        {
           "label": "Bitcoin output funded",
           "note": "700 sats to the lock",
           "src": "chain",
           "tx": "b1e7e497a20180d269fe8312b7c4a399aa6212415d0cdd2e2f41a5f0b50af44f",
           "block": 980808,
           "at": "2026-12-19T14:41:22Z"
-        },
-        {
-          "label": "Ethereum condition met",
-          "note": "the address held 0.001773 ETH from block 26,664,910, already over the threshold of 0.001, and 0.003453 ETH from block 26,664,925",
-          "src": "chain",
-          "ethBlock": 26664910,
-          "ethAddress": "0x57b2632A0B312F584A4a00D7d404eF375afCe8b2",
-          "at": "2026-12-19T14:08:47Z"
         },
         {
           "label": "Proof made",
@@ -107,8 +107,8 @@
       "anchor": "demo-vending",
       "title": "Vending lock",
       "route": "Bitcoin to Bitcoin",
-      "plain": "Pay on Bitcoin, and a locked coin opens for you.",
-      "summary": "A lock on Bitcoin that opens when a payment of at least 600 sats reaches a named script, buried under 2 confirmations. The payment names the lock it buys and the key that may claim it. We paid ourselves, then opened and spent the lock.",
+      "plain": "Bitcoin that opened when a 600-sat payment arrived.",
+      "summary": "A lock on Bitcoin that opens when a payment of at least 600 sats reaches a named script and has 2 confirmations. The payment names the lock it buys and the key that may claim it. We paid ourselves, then opened and spent the lock.",
       "headline": "37 minutes from the payment's second confirmation (block 980,824) to the block holding the spend.",
       "steps": [
         {
@@ -157,7 +157,7 @@
       "anchor": "demo-tripwire",
       "title": "Tripwire lock",
       "route": "Bitcoin to Bitcoin",
-      "plain": "A locked coin that opens when another coin is spent.",
+      "plain": "Bitcoin that opened when another coin was spent.",
       "summary": "A lock on Bitcoin that opens only after one named Bitcoin coin is spent, with 2 confirmations. The coin's owner takes no part and need not know the lock exists. Script cannot express this. In this run the coin is ours, so we spend it ourselves.",
       "headline": "31 minutes from the trigger's second confirmation (block 980,836) to the block holding the spend.",
       "steps": [
