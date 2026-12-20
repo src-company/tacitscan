@@ -8,8 +8,8 @@
       "title": "The 75 ETH lock",
       "route": "Ethereum to Bitcoin",
       "plain": "Bitcoin that opened itself when the Starfish pool reached 75 ETH.",
-      "summary": "On 19 December we locked 7,000 sats on Bitcoin to one statement: the Starfish pool holds at least 75 ETH in a finalized Ethereum state. On 20 December the pool crossed the line. A proof of that balance, built from Ethereum's own light-client data, opened the lock and the coins were spent on Bitcoin. Nobody signed for it: no oracle, signer set or bridge.",
-      "headline": "57 minutes from the start of the proof to the block holding the spend.",
+      "summary": "On 19 December we locked 7,000 sats on Bitcoin to one statement: the Starfish pool holds at least 75 ETH in a finalized Ethereum state. On 20 December the pool crossed the line. A proof of that balance, built from Ethereum's own light-client data, opened the lock and the coins were spent on Bitcoin. No oracle, signer set or bridge took part.",
+      "headline": "Balance read at Ethereum block 26,671,834; coins spent in Bitcoin block 980,938.",
       "steps": [
         {
           "label": "Lock written",
@@ -34,12 +34,12 @@
         },
         {
           "label": "Proof made",
-          "note": "on a rented box; the Groth16 step itself 15.1 s",
+          "note": "a Groth16 proof of the gate's run on Ethereum's light-client data",
           "src": "log"
         },
         {
           "label": "Lock opened",
-          "note": "about 21 min after the proof; the key's public point equals the lock's",
+          "note": "the proof opened the lock file; the key that came out has the lock's public point",
           "src": "log"
         },
         {
