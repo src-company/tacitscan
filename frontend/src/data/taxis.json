@@ -4,9 +4,10 @@
   "stories": [
     {
       "id": "eth-75",
-      "anchor": "tk-result",
+      "anchor": "demo-eth-75",
       "title": "The 75 ETH lock",
       "route": "Ethereum to Bitcoin",
+      "plain": "Bitcoin that opened itself when the Starfish pool reached 75 ETH.",
       "summary": "On 19 December we locked 7,000 sats on Bitcoin to one statement: the Starfish pool holds at least 75 ETH in a finalized Ethereum state. On 20 December the pool crossed the line. A proof of that balance, built from Ethereum's own light-client data, opened the lock and the coins were spent on Bitcoin. Nobody signed for it: no oracle, signer set or bridge.",
       "headline": "57 minutes from the start of the proof to the block holding the spend.",
       "steps": [
@@ -56,6 +57,7 @@
       "anchor": "demo-eth-canary",
       "title": "Ethereum balance lock",
       "route": "Ethereum to Bitcoin",
+      "plain": "Bitcoin that opened when an Ethereum address received ETH.",
       "summary": "A fresh Ethereum address held 0 ETH. We locked 700 sats on Bitcoin to the statement \"this address holds at least 0.001 ETH\". Once 0.003453 ETH arrived and was final, a proof opened the lock and the sats were spent.",
       "headline": "35 minutes from the start of the proof to the block holding the spend.",
       "steps": [
@@ -105,6 +107,7 @@
       "anchor": "demo-vending",
       "title": "Vending lock",
       "route": "Bitcoin to Bitcoin",
+      "plain": "Pay on Bitcoin, and a locked coin opens for you.",
       "summary": "A lock on Bitcoin that opens when a payment of at least 600 sats reaches a named script, buried under 2 confirmations. The payment names the lock it buys and the key that may claim it. We paid ourselves, then opened and spent the lock.",
       "headline": "37 minutes from the payment's second confirmation (block 980,824) to the block holding the spend.",
       "steps": [
@@ -154,6 +157,7 @@
       "anchor": "demo-tripwire",
       "title": "Tripwire lock",
       "route": "Bitcoin to Bitcoin",
+      "plain": "A locked coin that opens when another coin is spent.",
       "summary": "A lock on Bitcoin that opens only after one named Bitcoin coin is spent, with 2 confirmations. The coin's owner takes no part and need not know the lock exists. Script cannot express this. In this run the coin is ours, so we spend it ourselves.",
       "headline": "31 minutes from the trigger's second confirmation (block 980,836) to the block holding the spend.",
       "steps": [

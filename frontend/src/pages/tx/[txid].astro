@@ -16,6 +16,9 @@ import { bytesToHex, formatAmount, relativeTime, shortHex, OPCODE_DESCRIPTIONS, 
 import { fetchTxFee, fetchTxIO } from "../../lib/esplora";
 
 import airdropHistory from "../../data/airdrop-history.json";
+import taxisData from "../../data/taxis.json";
+import { taxisHits } from "../../lib/taxis";
+import type { TaxisData } from "../../lib/taxis";
 
 const { txid } = Astro.params;
 if (!txid) return Astro.redirect("/");
@@ -36,6 +39,8 @@ if (!row && parityEnabled()) {
   const records=await protocolTransaction(import.meta.env.PUBLIC_NETWORK??'mainnet',txid);
   if(records.data.length) return Astro.redirect(`/protocol/tx/${import.meta.env.PUBLIC_NETWORK??'mainnet'}/${txid}`);
 }
+// A transaction of a Taxis demo is not a Tacit envelope; it has a page of its own.
+if (!row && taxisHits(taxisData as unknown as TaxisData, txid).length) return Astro.rewrite(`/taxis/tx/${txid.toLowerCase()}`);
 if (!row) {
   Astro.response.status = 404;
   return new Response(`No Tacit envelope at txid ${txid}`, { status: 404 });

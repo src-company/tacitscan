@@ -1,4 +1,4 @@
-// Generates src/data/taxis.json: the Taxis runs on mainnet and the Bitcoin transactions in them, from the data file
+// Generates src/data/taxis.json: the finished Taxis demos on mainnet and the Bitcoin transactions in them, from the data file
 // of tacit.finance/taxis, so that tacitscan can tell what each of those transactions did.
 //   node scripts/gen-taxis.mjs [path or URL of demos.json]     (default https://tacit.finance/taxis/demos.json)
 import { readFileSync, writeFileSync } from "node:fs";
@@ -38,18 +38,15 @@ function step(s, where) {
   return o;
 }
 
-function story(id, anchor, title, route, summary, headline, steps) {
-  must(summary && headline && steps?.length, `${id}: summary, headline and steps`);
-  return { id, anchor, title, route, summary, headline, steps: steps.map((s) => step(s, id)) };
+function story(x) {
+  must(x.id && x.title && x.route && x.plain && x.summary && x.headline && x.steps?.length, `${x.id}: id, title, route, plain, summary, headline and steps`);
+  return { id: x.id, anchor: `demo-${x.id}`, title: x.title, route: x.route, plain: x.plain, summary: x.summary, headline: x.headline, steps: x.steps.map((s) => step(s, x.id)) };
 }
 
-// the 75 ETH lock is the tracker's result on the page; the others are its three finished demo cards
-const r = d.tracker?.result;
-must(r?.status === "done", "tracker.result is done");
-const stories = [
-  story("eth-75", "tk-result", "The 75 ETH lock", "Ethereum to Bitcoin", r.summary, r.headline, r.steps),
-  ...d.demos.filter((x) => x.status === "done").map((x) => story(x.id, `demo-${x.id}`, x.title, x.route, x.summary, x.headline, x.steps)),
-];
+// every finished demo on the page, in the page's order (the 75 ETH lock first)
+must(Array.isArray(d.demos), "demos is a list");
+const stories = d.demos.filter((x) => x.status === "done").map(story);
+must(stories.length > 0, "at least one finished demo");
 
 const seen = new Map();
 for (const s of stories) for (const t of s.steps) if (t.tx) {

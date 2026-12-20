@@ -60,7 +60,7 @@ export async function withAmmLines<T extends { opcode: string; payload?: Uint8Ar
 export interface BtcTx { fee: number | null; vsize: number | null; from: string | null; confirmed: boolean; blockHeight: number | null; blockTime: Date | null }
 
 // Our own Bitcoin node first, the public hosts after it.
-const NODE_API = () => (process.env.TACIT_NODE_API || "https://tacit-node-gw.onrender.com/btc/api").replace(/\/$/, "");
+export const NODE_API = () => (process.env.TACIT_NODE_API || "https://tacit-node-gw.onrender.com/btc/api").replace(/\/$/, "");
 
 export async function nodeTipHeight(): Promise<number | null> {
   for (const base of [NODE_API(), "https://mempool.space/api"]) {

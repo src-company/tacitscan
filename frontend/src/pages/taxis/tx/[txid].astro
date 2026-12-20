@@ -1,0 +1,111 @@
+---
+// A Bitcoin transaction of a Taxis demo: what it did in the run, what the run was, and the transaction as our own Bitcoin node shows it.
+// /tx/<txid> hands a transaction that is not a Tacit envelope but is in the demos to this page.
+import Layout from "../../../layouts/Layout.astro";
+import taxisJson from "../../../data/taxis.json";
+import { nodeTipHeight } from "../../../lib/amm-view";
+import { fetchTaxisTx } from "../../../lib/taxis-node";
+import { taxisHits, witnessNote, whenUtc, sats, satPerVb, vbytes, confirmations, mempoolBlock, etherscanBlock, etherscanAddress, taxisDemoUrl } from "../../../lib/taxis";
+import type { TaxisData } from "../../../lib/taxis";
+
+const data = taxisJson as unknown as TaxisData;
+const txid = String(Astro.params.txid ?? "").toLowerCase();
+if (!/^[0-9a-f]{64}$/.test(txid)) return new Response("Invalid transaction ID", { status: 400 });
+const hit = taxisHits(data, txid)[0];
+if (!hit) return new Response(`No Taxis demo has the transaction ${txid}`, { status: 404 });
+const { run, step } = hit;
+
+const [tx, tip] = await Promise.all([fetchTaxisTx(txid), nodeTipHeight()]);
+const confirmed = tx?.status?.confirmed === true && Number.isInteger(tx.status.block_height);
+const block = confirmed ? tx!.status!.block_height! : step.block;
+const when = confirmed && tx!.status!.block_time ? tx!.status!.block_time! * 1000 : step.at;
+const confs = confirmed ? confirmations(block, tip) : null;
+const witness = tx ? witnessNote(tx.vin) : null;
+const n = (x: number) => x.toLocaleString("en-US");
+---
+<Layout title={`${txid.slice(0, 12)} · Taxis · tacitscan`} description={`${step.label}: ${run.plain}`}>
+  <h1 style="margin:0">Taxis transaction</h1>
+  <p class="mono" style="overflow-wrap:anywhere;margin:6px 0 0">{txid}</p>
+
+  <section class="tx-summary">
+    <h2>What this did</h2>
+    <p class="head">{step.label}</p>
+    <p class="muted">{step.note}.</p>
+    {witness && <p class="muted">{witness}</p>}
+    <p class="muted">Part of <a href="#run">{run.title}</a>: {run.plain}</p>
+  </section>
+
+  <h2 id="run">{run.title}</h2>
+  <p class="muted" style="max-width:680px;margin-top:4px">{run.route}. {run.headline} <a href={taxisDemoUrl(run)} style="white-space:nowrap">See the demo →</a></p>
+  <ol class="taxis-steps">
+    {run.steps.map((s, i) => (
+      <li class:list={[{ here: i === hit.index }]}>
+        <b>{s.label}</b> <span class="muted">· {s.note}</span>
+        <span class="refs">
+          {s.tx && (i === hit.index ? <em>this transaction</em> : <a href={`/tx/${s.tx}`} class="mono">{s.tx.slice(0, 10)}…</a>)}{" "}
+          {s.block && <a href={mempoolBlock(s.block)}>Bitcoin block {n(s.block)}</a>}{" "}
+          {s.ethBlock && <a href={etherscanBlock(s.ethBlock)}>Ethereum block {n(s.ethBlock)}</a>}{" "}
+          {s.ethAddress && <a href={etherscanAddress(s.ethAddress)} class="mono">{s.ethAddress.slice(0, 8)}…{s.ethAddress.slice(-4)}</a>}{" "}
+          {s.src === "log" && <span class="muted">from our run log</span>}
+        </span>
+      </li>
+    ))}
+  </ol>
+
+  <h2>Transaction</h2>
+  {!tx && <p class="muted" role="status">Our Bitcoin node could not be reached just now, so this shows what the demo recorded. Reload to try again.</p>}
+  <dl class="kv">
+    <dt>txid</dt><dd class="mono">{txid}</dd>
+    <dt>status</dt><dd>{confirmed ? "Confirmed" : tx ? "Unconfirmed" : block ? "Confirmed (from the demo record)" : "Unknown"}</dd>
+    {block && <><dt>block</dt><dd class="mono"><a href={mempoolBlock(block)}>{block}</a></dd></>}
+    {confs != null && <><dt>confirmations</dt><dd>{n(confs)}</dd></>}
+    {when && <><dt>time</dt><dd>{whenUtc(when)}</dd></>}
+    {tx && typeof tx.fee === "number" && <><dt>fee</dt><dd>{sats(tx.fee)} {satPerVb(tx.fee, tx.weight) && <span class="muted">· {satPerVb(tx.fee, tx.weight)}</span>}</dd></>}
+    {tx && vbytes(tx.weight) && <><dt>size</dt><dd>{vbytes(tx.weight)}</dd></>}
+  </dl>
+
+  {tx && (
+    <>
+      <h2>Inputs</h2>
+      <div class="card" style="padding:0">
+        <table class="list">
+          <thead><tr><th>address</th><th style="width:140px">value</th></tr></thead>
+          <tbody>
+            {tx.vin.map((v) => (
+              <tr>
+                <td class="mono" style="word-break:break-all">{v.prevout?.scriptpubkey_address ? <a href={`/address/${v.prevout.scriptpubkey_address}`}>{v.prevout.scriptpubkey_address}</a> : <span class="muted">—</span>}</td>
+                <td class="mono">{typeof v.prevout?.value === "number" ? sats(v.prevout.value) : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <h2>Outputs</h2>
+      <div class="card" style="padding:0">
+        <table class="list">
+          <thead><tr><th style="width:60px">vout</th><th>address</th><th style="width:140px">value</th></tr></thead>
+          <tbody>
+            {tx.vout.map((o, i) => (
+              <tr>
+                <td class="mono">{i}</td>
+                <td class="mono" style="word-break:break-all">{o.scriptpubkey_address ? <a href={`/address/${o.scriptpubkey_address}`}>{o.scriptpubkey_address}</a> : <span class="muted">—</span>}</td>
+                <td class="mono">{sats(o.value)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  )}
+</Layout>
+<style>
+  .tx-summary { margin-top: 18px; padding: 14px 16px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 6px; background: var(--bg); }
+  .tx-summary h2 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+  .tx-summary p { margin: 0 0 4px; font-size: 12.5px; line-height: 1.5; max-width: 760px; }
+  .tx-summary p.head { font-size: 14px; font-weight: 600; color: var(--text); }
+  .taxis-steps { margin: 8px 0 0; padding: 0; list-style: none; max-width: 760px; font-size: 13px; }
+  .taxis-steps li { padding: 8px 0 8px 12px; border-left: 2px solid var(--border); }
+  .taxis-steps li.here { border-left-color: var(--accent); }
+  .taxis-steps .refs { display: block; margin-top: 2px; font-size: 12px; }
+  .taxis-steps .refs > * { margin-right: 12px; }
+</style>
