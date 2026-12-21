@@ -20,7 +20,7 @@ const confirmed = tx?.status?.confirmed === true && Number.isInteger(tx.status.b
 const block = confirmed ? tx!.status!.block_height! : step.block;
 const when = confirmed && tx!.status!.block_time ? tx!.status!.block_time! * 1000 : step.at;
 const confs = confirmed ? confirmations(block, tip) : null;
-const witness = tx ? witnessNote(tx.vin) : null;
+const witness = tx ? witnessNote(tx.vin, run.kind) : null;
 const n = (x: number) => x.toLocaleString("en-US");
 ---
 <Layout title={`${txid.slice(0, 12)} · Taxis · tacitscan`} description={`${step.label}: ${run.plain}`}>

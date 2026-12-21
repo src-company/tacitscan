@@ -40,7 +40,7 @@ function step(s, where) {
 
 function story(x) {
   must(x.id && x.title && x.route && x.plain && x.summary && x.headline && x.steps?.length, `${x.id}: id, title, route, plain, summary, headline and steps`);
-  return { id: x.id, anchor: `demo-${x.id}`, title: x.title, route: x.route, plain: x.plain, summary: x.summary, headline: x.headline, steps: x.steps.map((s) => step(s, x.id)) };
+  return { id: x.id, kind: typeof x.kind === "string" ? x.kind : undefined, anchor: `demo-${x.id}`, title: x.title, route: x.route, plain: x.plain, summary: x.summary, headline: x.headline, steps: x.steps.map((s) => step(s, x.id)) };
 }
 
 // every finished demo on the page, in the page's order (the 75 ETH lock first)

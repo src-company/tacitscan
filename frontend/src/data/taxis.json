@@ -4,6 +4,7 @@
   "stories": [
     {
       "id": "eth-75",
+      "kind": "balance",
       "anchor": "demo-eth-75",
       "title": "The 75 ETH lock",
       "route": "Ethereum to Bitcoin",
@@ -54,6 +55,7 @@
     },
     {
       "id": "eth-canary",
+      "kind": "balance",
       "anchor": "demo-eth-canary",
       "title": "First run: Ethereum balance",
       "route": "Ethereum to Bitcoin",
@@ -104,6 +106,7 @@
     },
     {
       "id": "vending",
+      "kind": "vending",
       "anchor": "demo-vending",
       "title": "Vending lock",
       "route": "Bitcoin to Bitcoin",
@@ -154,6 +157,7 @@
     },
     {
       "id": "tripwire",
+      "kind": "tripwire",
       "anchor": "demo-tripwire",
       "title": "Tripwire lock",
       "route": "Bitcoin to Bitcoin",
@@ -199,6 +203,44 @@
           "tx": "90a3666cd5084c87d5bb7f023b2892cee02cc762d92909b633828e7a1ba7c6e7",
           "block": 980841,
           "at": "2026-12-19T20:32:44Z"
+        }
+      ]
+    },
+    {
+      "id": "claimant-bound",
+      "kind": "bound",
+      "anchor": "demo-claimant-bound",
+      "title": "Claimant-bound output",
+      "route": "Bitcoin",
+      "plain": "Bitcoin that needs two keys: the lock's and the claimant's.",
+      "summary": "A Taxis lock's output can be paid to the lock's key plus the claimant's key. A maker that kept its shares cannot spend it, and neither can anyone who gets hold of the proof: the spend key is the sum of the lock's secret and the claimant's. This run funded and spent such an output on mainnet, with test keys standing in for a lock's.",
+      "headline": "Funded in Bitcoin block 981,052; spent in block 981,053.",
+      "steps": [
+        {
+          "label": "Output made",
+          "note": "the lock's point plus the claimant's key; an independent script re-derived the address",
+          "src": "log"
+        },
+        {
+          "label": "Bitcoin output funded",
+          "note": "1,000 sats to the bound address",
+          "src": "chain",
+          "tx": "6a540eca197dac790b8429453c209a54db8c20b5b4301d34ba447ba8819a913d",
+          "block": 981052,
+          "at": "2026-12-21T11:15:41Z"
+        },
+        {
+          "label": "Each key tried alone",
+          "note": "the lock's key, the claimant's key and a random key, each refused by a public node; both together accepted",
+          "src": "log"
+        },
+        {
+          "label": "Spent with both keys",
+          "note": "700 sats back to the address that funded it; one 64-byte signature on the key path",
+          "src": "chain",
+          "tx": "e10f2b490d5adfad27b056af8aaf2a32e8f850306706f6602c50617180a9fc28",
+          "block": 981053,
+          "at": "2026-12-21T11:24:10Z"
         }
       ]
     }

@@ -3,7 +3,7 @@
 // Everything here is a plain function of its inputs; the page reads the node and passes what it finds.
 
 export interface TaxisStep { label: string; note: string; src: "chain" | "log"; tx?: string; block?: number; ethBlock?: number; ethAddress?: string; at?: string }
-export interface TaxisRun { id: string; anchor: string; title: string; route: string; plain: string; summary: string; headline: string; steps: TaxisStep[] }
+export interface TaxisRun { id: string; kind?: string; anchor: string; title: string; route: string; plain: string; summary: string; headline: string; steps: TaxisStep[] }
 export interface TaxisData { source: string; updated: string; stories: TaxisRun[] }
 export interface TaxisHit { run: TaxisRun; step: TaxisStep; index: number }
 
@@ -23,12 +23,13 @@ export function taxisHits(data: TaxisData, txid: string): TaxisHit[] {
 }
 
 // One Taproot input whose witness is a single 64- or 65-byte item is a key-path spend: on chain it is a signature and nothing else.
-export function witnessNote(vin: EsploraVin[] | undefined): string | null {
+// The runs that open a lock say the proof stays off chain; the claimant-bound output (kind "bound") has no proof in it, so it says no more than the chain shows.
+export function witnessNote(vin: EsploraVin[] | undefined, kind?: string): string | null {
   const w = vin?.length === 1 ? vin[0].witness : undefined;
   if (!Array.isArray(w) || w.length !== 1 || !/^[0-9a-f]+$/i.test(w[0])) return null;
   const bytes = w[0].length / 2;
   if (bytes !== 64 && bytes !== 65) return null;
-  return `One ${bytes}-byte signature: a Taproot key-path spend. On chain it looks like any other payment; the proof stays off chain.`;
+  return `One ${bytes}-byte signature: a Taproot key-path spend. On chain it looks like any other payment${kind === "bound" ? "." : "; the proof stays off chain."}`;
 }
 
 export const sats = (n: number): string => `${Math.round(n).toLocaleString("en-US")} sats`;
