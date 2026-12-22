@@ -44,6 +44,9 @@ async function main() {
   const connection = postgres(process.env.DATABASE_URL, { max: 1, idle_timeout: 0, max_lifetime: 0, prepare: false });
   const lease = await connection.reserve();
   const network = process.env.BITCOIN_NETWORK || 'mainnet';
+  const revision = process.env.RENDER_GIT_COMMIT ?? '';
+  const application = /^[0-9a-f]{40}$/.test(revision) ? `tacitscan/node/${revision}` : 'tacitscan/node';
+  await lease`SELECT set_config('application_name', ${application}, false)`;
   const [lock] = await lease`SELECT pg_try_advisory_lock(hashtext(${network}),81429) AS locked, pg_backend_pid() AS pid`;
   if (!lock?.locked) throw new Error('Another deployment holds the indexer writer lease');
   // Fail closed if the lease session disappears; never reconnect and keep writing.

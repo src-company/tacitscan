@@ -5,6 +5,15 @@ import { db } from './db.js';
 import { readJson } from './reference.js';
 import { PROTOCOL_REVISION } from './protocol.js';
 const sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
+export function checkOutputVerdict(verdict: Record<string, unknown>, network: string, epoch: string,
+  job: { txid: string; vout: number; block_hash: string }) {
+  if (verdict.network !== network || verdict.sourceRevision !== PROTOCOL_REVISION ||
+      verdict.txid !== job.txid || verdict.vout !== job.vout) throw new Error('Verdict identity/checkpoint mismatch');
+  // The pool has no canonical checkpoint to attach to an unconfirmed transaction.
+  if (verdict.decision === 'pending') throw new Error('Acceptance undecided');
+  if (verdict.blockHash !== job.block_hash || verdict.epoch !== epoch) throw new Error('Verdict identity/checkpoint mismatch');
+  if (verdict.decision !== 'accepted' && verdict.decision !== 'rejected') throw new Error('Acceptance undecided');
+}
 export async function runAcceptedState():Promise<never> {
   const network=process.env.BITCOIN_NETWORK??'mainnet';
   const pool=new URL(process.env.BTC_POOL_REFERENCE_URL!);
@@ -29,8 +38,7 @@ export async function runAcceptedState():Promise<never> {
       for(const job of jobs) {
         try {
           const verdict=await readJson(new URL(`/tacitscan/output/${job.txid}/${job.vout}`,pool),120_000);
-          if(verdict.network!==network||verdict.sourceRevision!==PROTOCOL_REVISION||verdict.txid!==job.txid||verdict.vout!==job.vout||verdict.blockHash!==job.block_hash||verdict.epoch!==status.epoch) throw new Error('Verdict identity/checkpoint mismatch');
-          if(!['accepted','rejected'].includes(verdict.decision)) throw new Error('Acceptance undecided');
+          checkOutputVerdict(verdict, network, status.epoch, job);
           let commitment:string|null=null,noteNullifier:string|null=null;
           if(verdict.decision==='accepted') {
             if(!/^[0-9a-f]{64}$/.test(verdict.note?.asset??'')) throw new Error('Invalid accepted asset');
